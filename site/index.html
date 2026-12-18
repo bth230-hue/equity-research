@@ -51,6 +51,7 @@ select{display:block;margin-top:4px;padding:8px 10px;border:1px solid #bacbce;bo
 .toggle{display:inline-flex;border:1px solid #bacbce;border-radius:6px;overflow:hidden}
 .toggle button{border:0;background:#fff;padding:8px 14px;font-weight:600;cursor:pointer}
 .toggle button[aria-pressed=true]{background:var(--ink);color:#fff}
+#chartHead p{overflow-wrap:anywhere}
 #chart{position:relative}
 #chart svg{display:block;width:100%;overflow:visible}
 #chart text{fill:var(--muted);font-size:11px}
@@ -217,7 +218,7 @@ async function showCompany(t){
     <h1>${esc(c.name)} <span class="dim" style="font:600 20px/1 -apple-system,sans-serif">${esc(c.ticker)}</span></h1>
     <p class="dim">SIC ${esc(c.sic)} ${esc(c.sic_description)}${c.fiscal_year_end?` · fiscal year ends ${MONTHS[+c.fiscal_year_end.slice(0,2)-1]} ${+c.fiscal_year_end.slice(2)}`:""} · <a href="${esc(c.edgar)}">EDGAR filings</a> · <a href="#/">New search</a></p>
    </div>
-   ${bank}
+   ${bank}${staleNote(c)}
    ${hasData ? "" : '<div class="panel"><p class="empty">The SEC has no XBRL financial data for this company. Its filings may still be listed below.</p></div>'}
    <div class="grid" style="margin-bottom:16px">
     <section class="panel">
@@ -244,6 +245,12 @@ async function showCompany(t){
 }
 
 const rowsFor = (c, freq) => c[freq] || [];
+function staleNote(c){
+  const q = (c.quarterly||[]).concat(c.annual||[]).map(r => r.end).sort().pop();
+  const filed = (c.filings||[]).filter(f => /^10-[KQ]/.test(f.form) && f.period).map(f => f.period).sort().pop();
+  if (!q || !filed || filed <= q) return "";
+  return `<div class="banner">The SEC's XBRL data for ${esc(c.name)} runs through ${esc(mon(q))}, but its filings cover periods through ${esc(mon(filed))}. Newer figures will appear once the SEC processes them; the filings are linked below.</div>`;
+}
 
 function drawChart(c){
   document.querySelectorAll(".toggle button").forEach(b => b.setAttribute("aria-pressed", b.dataset.f === state.freq));

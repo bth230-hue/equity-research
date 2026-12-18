@@ -106,7 +106,7 @@ CACHE = None  # folder for raw SEC responses (--cache), for repeated local build
 
 def fetch_json(url):
     if CACHE:
-        path = Path(CACHE) / url.rsplit("/", 1)[1]
+        path = Path(CACHE) / ("-".join(url.split("/")[-2:]))
         if path.exists():
             return json.loads(path.read_text())
         body = get(url)
@@ -142,7 +142,13 @@ def filings(submissions, cik, today=None):
         url = ARCHIVE.format(owner, folder, doc) if doc else FILING_INDEX.format(owner, folder)
         out.append({"form": kind, "filed": filed, "period": report or None, "url": url})
     out.sort(key=lambda f: f["filed"], reverse=True)
-    return out
+    unique, seen = [], set()
+    for f in out:  # a former and a current registrant can file the same report
+        key = (f["form"], f["filed"], f["period"])
+        if key not in seen:
+            seen.add(key)
+            unique.append(f)
+    return unique
 
 
 def add_older_filings(sub, today=None):

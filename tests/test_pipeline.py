@@ -146,6 +146,16 @@ class Quarters(unittest.TestCase):
         self.assertEqual(q[-2]["metrics"]["ocf"]["v"], 5)   # 9M less 6M
         self.assertEqual(q[-1]["metrics"]["ocf"]["v"], 8)   # FY less 9M
 
+    def test_year_from_four_reported_quarters(self):
+        b = standard()
+        tag = "RevenueFromContractWithCustomerExcludingAssessedTax"
+        b.tags[tag]["units"]["USD"] = [e for e in b.tags[tag]["units"]["USD"] if e["end"] != "2025-12-31"]
+        b.add(tag, [fact(1, "2025-03-31", "2025-01-01", "10-Q"), fact(2, "2025-06-30", "2025-04-01", "10-Q"),
+                    fact(3, "2025-09-30", "2025-07-01", "10-Q"), fact(4, "2025-12-31", "2025-10-01", "10-K")])
+        m = latest_metrics(b.json())
+        self.assertEqual(m["revenue"]["v"], 10)
+        self.assertIn("sum of four reported quarters", m["revenue"]["src"])
+
     def test_eps_is_never_derived(self):
         q = self.build()
         self.assertEqual(q[-2]["metrics"]["eps_diluted"]["v"], 1.0)
@@ -171,6 +181,12 @@ class Validation(unittest.TestCase):
         b = Builder()
         b.annual("Revenues", [1e9] * 5).annual("OperatingIncomeLoss", [1e8] * 5).annual("InterestExpense", [0] * 5)
         self.assertIn("no interest", latest_metrics(b.json())["interest_coverage"]["why"])
+
+    def test_tiny_denominator_is_not_meaningful(self):
+        cells = F.validate({"roic": {"v": 4.2, "src": "x"}, "interest_coverage": {"v": 5000.0, "src": "y"},
+                            "net_income": {"v": None}, "eps_diluted": {"v": None}})
+        self.assertIn("not meaningful", cells["roic"]["why"])
+        self.assertEqual(cells["interest_coverage"]["v"], 5000.0)
 
     def test_no_value_is_guessed(self):
         b = Builder()

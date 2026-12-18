@@ -63,28 +63,28 @@ def peer_table(company, peers, by_ticker):
 
 # --- formatting for notes -------------------------------------------------------------------
 
-def money(v):
+def money(v, extra=0):
     a = abs(v)
     sign = "-" if v < 0 else ""
     if a >= 1e12:
-        return f"{sign}${a / 1e12:.2f} trillion"
+        return f"{sign}${a / 1e12:.{2 + extra}f} trillion"
     if a >= 1e9:
-        return f"{sign}${a / 1e9:.1f} billion"
+        return f"{sign}${a / 1e9:.{1 + extra}f} billion"
     if a >= 1e6:
-        return f"{sign}${a / 1e6:.0f} million"
+        return f"{sign}${a / 1e6:.{extra}f} million"
     return f"{sign}${a:,.0f}"
 
 
-def pct(v, digits=1):
-    return f"{v * 100:.{digits}f}%"
+def pct(v, extra=0):
+    return f"{v * 100:.{1 + extra}f}%"
 
 
-def pts(v):
-    return f"{abs(v) * 100:.1f} points"
+def pts(v, extra=0):
+    return f"{abs(v) * 100:.{1 + extra}f} points"
 
 
-def times(v):
-    return f"{v:.1f}x"
+def times(v, extra=0):
+    return f"{v:.{1 + extra}f}x"
 
 
 def fy_label(end):
@@ -95,6 +95,15 @@ def growth(a, b):
     if a is None or b is None or b <= 0:
         return None
     return a / b - 1
+
+
+def ordinal(n):
+    words = {2: "second", 3: "third", 4: "fourth", 5: "fifth", 6: "sixth", 7: "seventh", 8: "eighth",
+             9: "ninth", 10: "tenth"}
+    if n in words:
+        return words[n]
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
 
 
 def relation(shown, other, higher, up, down):
@@ -112,6 +121,18 @@ def research_note(company, peers_rows, group):
     if len(rows) < 2:
         return None
     cur, prev = rows[-1]["metrics"], rows[-2]["metrics"]
+    seen = set()
+
+    def once(fmt, value):
+        """Format a number so that it differs from every number already in the note,
+        adding a decimal place when two figures would otherwise read the same."""
+        for extra in range(4):
+            text = fmt(value, extra)
+            if text not in seen:
+                break
+        seen.add(text)
+        return text
+
     v = lambda m, k: m.get(k, {}).get("v")
     period = fy_label(rows[-1]["end"])
     rev, rev0 = v(cur, "revenue"), v(prev, "revenue")
@@ -126,13 +147,14 @@ def research_note(company, peers_rows, group):
     if g is not None and d_om is not None:
         verb = "grew" if g >= 0 else "fell"
         mv = "widened" if d_om > 0.0005 else ("narrowed" if d_om < -0.0005 else "held")
-        changed = (f"Revenue {verb} {pct(abs(g))} in {period} to {money(rev)}, and operating margin "
-                   + (f"{mv} {pts(d_om)} to {pct(om)}." if mv != "held" else f"held at {pct(om)}."))
+        changed = (f"Revenue {verb} {once(pct, abs(g))} in {period} to {once(money, rev)}, and operating margin "
+                   + (f"{mv} {once(pts, d_om)} to {once(pct, om)}." if mv != "held"
+                      else f"held at {once(pct, om)}."))
     elif g is not None:
         verb = "grew" if g >= 0 else "fell"
-        changed = f"Revenue {verb} {pct(abs(g))} in {period} to {money(rev)}."
+        changed = f"Revenue {verb} {once(pct, abs(g))} in {period} to {once(money, rev)}."
     elif ni is not None and ni0 is not None:
-        changed = f"Net income was {money(ni)} in {period}, against {money(ni0)} a year earlier."
+        changed = f"Net income was {once(money, ni)} in {period}, against {once(money, ni0)} a year earlier."
     else:
         return None
 
@@ -143,7 +165,7 @@ def research_note(company, peers_rows, group):
         if abs(d_gm) < 0.0005:
             gross = "Gross margin was steady"
         else:
-            gross = f"Gross margin {'rose' if d_gm > 0 else 'fell'} {pts(d_gm)}"
+            gross = f"Gross margin {'rose' if d_gm > 0 else 'fell'} {once(pts, d_gm)}"
         if abs(opex) < 0.0005:
             explain.append(f"{gross}, and operating expenses kept pace with revenue.")
         else:
@@ -151,25 +173,26 @@ def research_note(company, peers_rows, group):
             cost = "grew more slowly than revenue" if opex > 0 else "grew faster than revenue"
             effect = "added" if opex > 0 else "took"
             prep = "to" if opex > 0 else "from"
-            explain.append(f"{gross}, {join} operating expenses {cost} and {effect} {pts(opex)} {prep} operating margin.")
+            size = once(pts, opex)
+            explain.append(f"{gross}, {join} operating expenses {cost} and {effect} {size} {prep} operating margin.")
     elif d_om is not None and g is not None:
         oi, oi0 = v(cur, "operating_income"), v(prev, "operating_income")
         og = growth(oi, oi0)
         if og is not None:
-            explain.append(f"Operating income {'grew' if og >= 0 else 'fell'} {pct(abs(og))}, "
-                           f"{'faster' if og > g else 'slower'} than revenue; the filings do not report a gross margin to split the cost side.")
+            explain.append(f"Operating income {'grew' if og >= 0 else 'fell'} {once(pct, abs(og))}, "
+                           f"{'better' if og > g else 'worse'} than revenue; the filings do not report a gross margin to split the cost side.")
     ocf, ocf0 = v(cur, "ocf"), v(prev, "ocf")
     cap, cap0 = v(cur, "capex"), v(prev, "capex")
     fcf = v(cur, "fcf")
     og, cg = growth(ocf, ocf0), growth(cap, cap0)
     if fcf is not None and og is not None and cg is not None:
-        explain.append(f"Free cash flow came to {money(fcf)}: operating cash flow "
-                       f"{'rose' if og >= 0 else 'fell'} {pct(abs(og))} while capital spending "
-                       f"{'rose' if cg >= 0 else 'fell'} {pct(abs(cg))}.")
+        explain.append(f"Free cash flow came to {once(money, fcf)}: operating cash flow "
+                       f"{'rose' if og >= 0 else 'fell'} {once(pct, abs(og))} while capital spending "
+                       f"{'rose' if cg >= 0 else 'fell'} {once(pct, abs(cg))}.")
     elif ni is not None and ni0 is not None and g is not None:
         ng = growth(ni, ni0)
         if ng is not None:
-            explain.append(f"Net income {'rose' if ng >= 0 else 'fell'} {pct(abs(ng))}.")
+            explain.append(f"Net income {'rose' if ng >= 0 else 'fell'} {once(pct, abs(ng))}.")
     if not explain:
         explain.append("The filings do not report the margin and cash-flow detail needed to explain the change.")
 
@@ -180,19 +203,22 @@ def research_note(company, peers_rows, group):
     om_row = by_metric.get("operating_margin", {})
     if om is not None and om_row.get("median") is not None:
         side = relation(pct(om), pct(om_row["median"]), om > om_row["median"], "above", "below")
-        matters.append(f"That margin ranks {om_row['rank']} of {om_row['of']} among {level} peers, "
-                       f"{side} their median{'' if side == 'in line with' else ' of ' + pct(om_row['median'])}, which sets how much room the company has to absorb cost pressure.")
+        r, of = om_row["rank"], om_row["of"]
+        place = ("ranks first" if r == 1 else "ranks last" if r == of else f"ranks {ordinal(r)}")
+        median_text = "" if side == "in line with" else " of " + once(pct, om_row["median"])
+        matters.append(f"That margin {place} among {of} companies in its {level} peer group, "
+                       f"{side} their median{median_text}, which sets how much room the company has to absorb cost pressure.")
     nd = by_metric.get("net_debt_to_ebitda", {})
     if nd.get("value") is not None and nd.get("median") is not None:
         if times(nd["value"]) == times(nd["median"]):
-            matters.append(f"Net debt stands at {times(nd['value'])} EBITDA, in line with the peer median, "
+            matters.append(f"Net debt stands at {once(times, nd['value'])} EBITDA, in line with the peer median, "
                            "which affects how freely it can fund buybacks, acquisitions or a downturn.")
         else:
             side = "more" if nd["value"] > nd["median"] else "less"
-            lead = (f"Cash exceeds debt by {times(-nd['value'])} EBITDA" if nd["value"] < 0
-                    else f"Net debt stands at {times(nd['value'])} EBITDA")
-            matters.append(f"{lead}, {side} leverage than the peer median of "
-                           f"{times(nd['median'])}, which affects how freely it can fund buybacks, acquisitions or a downturn.")
+            lead = (f"Cash exceeds debt by {once(times, -nd['value'])} EBITDA" if nd["value"] < 0
+                    else f"Net debt stands at {once(times, nd['value'])} EBITDA")
+            matters.append(f"{lead}, {side} leverage than the peer median"
+                           f" of {once(times, nd['median'])}, which affects how freely it can fund buybacks, acquisitions or a downturn.")
     elif v(cur, "net_debt") is not None and v(cur, "net_debt") < 0:
         matters.append("Cash exceeds debt, so leverage does not constrain its choices.")
     if not matters:
@@ -202,11 +228,12 @@ def research_note(company, peers_rows, group):
     nd_v = v(cur, "net_debt_to_ebitda")
     if (company.get("sic") or "")[:2] in ("60", "61", "62"):
         q = "How much of the change in earnings came from net interest income, and how much from credit costs?"
-    elif fcf is not None and og is not None and cg is not None and cg - og > 0.10 and fcf < (v(prev, "fcf") or fcf):
+    elif fcf is not None and og is not None and cg is not None and cg > 0 and cg - og > 0.10 and fcf < (v(prev, "fcf") or fcf):
         q = "Which projects are behind the higher capital spending, and when should they start adding to operating cash flow?"
     elif nd_v is not None and nd_v > 3:
         due = max(company.get("maturities") or [], key=lambda m: m["v"], default=None)
-        when = f" coming due in the {due['label'].lower()}" if due and due["label"].startswith("12") else ""
+        when = (f" coming due in the year to {due['label'].split(' to ')[1]}"
+                if due and due["label"].startswith("12") else "")
         q = f"How will the company refinance the debt{when}, and at what interest rate?"
     elif d_om is not None and d_om < -0.02:
         q = "Which costs drove the margin decline, and how much of it does management expect to reverse?"

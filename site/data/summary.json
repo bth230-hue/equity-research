@@ -1,0 +1,156 @@
+{
+ "companies": 503,
+ "complete": 191,
+ "complete_share": 0.3797216699801193,
+ "non_financial": 406,
+ "non_financial_complete": 187,
+ "non_financial_complete_share": 0.4605911330049261,
+ "with_annual_data": 501,
+ "failed_checks": 62,
+ "metrics": {
+  "revenue": {
+   "label": "Revenue",
+   "count": 499,
+   "share": 0.9920477137176938
+  },
+  "gross_margin": {
+   "label": "Gross margin",
+   "count": 311,
+   "share": 0.6182902584493042
+  },
+  "operating_margin": {
+   "label": "Operating margin",
+   "count": 373,
+   "share": 0.7415506958250497
+  },
+  "net_income": {
+   "label": "Net income",
+   "count": 501,
+   "share": 0.9960238568588469
+  },
+  "eps_diluted": {
+   "label": "Diluted EPS",
+   "count": 483,
+   "share": 0.9602385685884692
+  },
+  "ocf": {
+   "label": "Operating cash flow",
+   "count": 501,
+   "share": 0.9960238568588469
+  },
+  "capex": {
+   "label": "Capital expenditures",
+   "count": 458,
+   "share": 0.9105367793240556
+  },
+  "fcf": {
+   "label": "Free cash flow",
+   "count": 458,
+   "share": 0.9105367793240556
+  },
+  "total_debt": {
+   "label": "Total debt",
+   "count": 461,
+   "share": 0.9165009940357853
+  },
+  "cash": {
+   "label": "Cash and equivalents",
+   "count": 501,
+   "share": 0.9960238568588469
+  },
+  "interest_expense": {
+   "label": "Interest expense",
+   "count": 417,
+   "share": 0.8290258449304175
+  },
+  "roic": {
+   "label": "ROIC",
+   "count": 403,
+   "share": 0.8011928429423459
+  },
+  "net_debt_to_ebitda": {
+   "label": "Net debt / EBITDA",
+   "count": 397,
+   "share": 0.7892644135188867
+  },
+  "interest_coverage": {
+   "label": "Interest coverage",
+   "count": 374,
+   "share": 0.7435387673956262
+  }
+ },
+ "built": "2026-12-18T20:35:37Z",
+ "errors": [],
+ "metric_list": [
+  {
+   "key": "revenue",
+   "label": "Revenue",
+   "kind": "usd"
+  },
+  {
+   "key": "gross_margin",
+   "label": "Gross margin",
+   "kind": "pct"
+  },
+  {
+   "key": "operating_margin",
+   "label": "Operating margin",
+   "kind": "pct"
+  },
+  {
+   "key": "net_income",
+   "label": "Net income",
+   "kind": "usd"
+  },
+  {
+   "key": "eps_diluted",
+   "label": "Diluted EPS",
+   "kind": "eps"
+  },
+  {
+   "key": "ocf",
+   "label": "Operating cash flow",
+   "kind": "usd"
+  },
+  {
+   "key": "capex",
+   "label": "Capital expenditures",
+   "kind": "usd"
+  },
+  {
+   "key": "fcf",
+   "label": "Free cash flow",
+   "kind": "usd"
+  },
+  {
+   "key": "total_debt",
+   "label": "Total debt",
+   "kind": "usd"
+  },
+  {
+   "key": "cash",
+   "label": "Cash and equivalents",
+   "kind": "usd"
+  },
+  {
+   "key": "interest_expense",
+   "label": "Interest expense",
+   "kind": "usd"
+  },
+  {
+   "key": "roic",
+   "label": "ROIC",
+   "kind": "pct"
+  },
+  {
+   "key": "net_debt_to_ebitda",
+   "label": "Net debt / EBITDA",
+   "kind": "x"
+  },
+  {
+   "key": "interest_coverage",
+   "label": "Interest coverage",
+   "kind": "x"
+  }
+ ]
+}

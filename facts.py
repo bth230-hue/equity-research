@@ -43,11 +43,12 @@ TAGS = {
     "capex": [
         "PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets",
         "PaymentsForCapitalImprovements", "PaymentsToAcquireOtherPropertyPlantAndEquipment",
-        "PaymentsToAcquireRealEstate",
+        "PaymentsToAcquireRealEstate", "PaymentsToAcquireOtherProductiveAssets",
     ],
     "interest_expense": [
         "InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt",
         "InterestAndDebtExpense", "InterestExpenseBorrowings", "InterestExpenseOperating",
+        "InterestExpenseLongTermDebt", "InterestCostsIncurred",
     ],
     "d_and_a": [
         "DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
@@ -62,12 +63,13 @@ TAGS = {
     "cash": [
         "CashAndCashEquivalentsAtCarryingValue",
         "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "Cash",
+        "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsIncludingDisposalGroupAndDiscontinuedOperations",
     ],
     "equity": ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"],
     # Debt: a long-term total including current maturities, or its two halves, plus short-term borrowings.
     "lt_debt_total": [
         "LongTermDebt", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
-        "DebtLongtermAndShorttermCombinedAmount", "DebtInstrumentCarryingAmount",
+        "DebtLongtermAndShorttermCombinedAmount", "DebtInstrumentCarryingAmount", "NotesPayable",
     ],
     "lt_debt_noncurrent": [
         "LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations",
@@ -77,7 +79,7 @@ TAGS = {
         "LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent",
         "DebtCurrent",
     ],
-    "st_debt": ["ShortTermBorrowings", "CommercialPaper", "OtherShortTermBorrowings"],
+    "st_debt": ["ShortTermBorrowings", "CommercialPaper", "OtherShortTermBorrowings", "OtherBorrowings"],
 }
 
 MATURITY_TAGS = [
@@ -173,6 +175,25 @@ class Facts:
             if e == end and ANNUAL_DAYS[0] <= days(s, e) <= ANNUAL_DAYS[1]:
                 return v
         return None
+
+    def annual_sum(self, tag, end):
+        """(value, note): the annual value, or the sum of four reported quarters that run
+        back-to-back and end at `end` when the year itself is not tagged."""
+        v = self.annual(tag, end)
+        if v is not None:
+            return v, None
+        quarters = {e: (s, v) for (s, e), v in self.durations[tag].items()
+                    if QUARTER_DAYS[0] <= days(s, e) <= QUARTER_DAYS[1]}
+        total, cursor = 0, end
+        for _ in range(4):
+            if cursor not in quarters:
+                return None, None
+            s, v = quarters[cursor]
+            total += v
+            cursor = date.fromordinal(date.fromisoformat(s).toordinal() - 1).isoformat()
+        if not ANNUAL_DAYS[0] <= days(cursor, end) - 1 <= ANNUAL_DAYS[1]:
+            return None, None
+        return total, "sum of four reported quarters"
 
     def quarter(self, tag, end, allow_derived=True):
         """Three-month value ending at `end`, as (value, derived_from) or (None, None).
@@ -412,9 +433,11 @@ CHECKS = {
     "interest_expense": (0, None),
     "gross_margin": (-1, 1),
     "operating_margin": (-5, 1),
+}
+# Possible but not meaningful: a tiny denominator makes the ratio uninformative.
+LIMITS = {
     "roic": (-3, 3),
     "net_debt_to_ebitda": (-50, 50),
-    "interest_coverage": (None, 1000),
 }
 
 
@@ -429,6 +452,10 @@ def validate(m):
         lo, hi = CHECKS.get(k, (None, None))
         if (lo is not None and v < lo) or (hi is not None and v > hi):
             m[k] = missing("failed check (outside the possible range)", cell.get("src"))
+            continue
+        lo, hi = LIMITS.get(k, (None, None))
+        if (lo is not None and v < lo) or (hi is not None and v > hi):
+            m[k] = missing("not meaningful (denominator too small)", cell.get("src"))
     ni, e = m["net_income"].get("v"), m["eps_diluted"].get("v")
     if ni is not None and e is not None and ni * e < 0 and abs(ni) > 1e6 and abs(e) > 0.05:
         m["eps_diluted"] = missing("failed check (sign differs from net income)", m["eps_diluted"].get("src"))
@@ -463,9 +490,8 @@ def extract(companyfacts, sic=""):
     annual = []
     prev_bal = None
     for i, end in enumerate(annual_ends):
-        getter = lambda tag, end=end: (facts.annual(tag, end), None)
-        fl = flows(facts, getter)
-        ep = eps(facts, getter)
+        fl = flows(facts, lambda tag, end=end: facts.annual_sum(tag, end))
+        ep = eps(facts, lambda tag, end=end: (facts.annual(tag, end), None))
         bal = balances(facts, end)
         ttm = {k: fl[k][0] for k in ("operating_income", "d_and_a", "interest_expense", "income_tax", "pretax_income")}
         if i and days(annual_ends[i - 1], end) > 400:
