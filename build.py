@@ -1,0 +1,323 @@
+"""Build the equity research site data from SEC EDGAR.
+
+    python build.py            # fetch every S&P 500 company from SEC and write site/data
+    python build.py --limit 20 # only the first 20 tickers (for a quick check)
+    python build.py --tickers AAPL,MSFT
+    python build.py --cache /tmp/sec     # keep raw SEC responses and reuse them on the next run
+
+The SEC asks automated clients to identify themselves: set SEC_USER_AGENT to a name and
+contact address, for example "Example Research admin@example.com". See
+https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data
+
+Writes:
+  site/data/index.json          ticker, name, sector and SIC for the search box
+  site/data/companies/T.json    one file per ticker: metrics, peers, filings, note, credit
+  site/data/summary.json        build time and data coverage
+"""
+import argparse
+import csv
+import gzip
+import io
+import json
+import os
+import shutil
+import sys
+import time
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+import analysis
+import facts as F
+
+ROOT = Path(__file__).resolve().parent
+UNIVERSE = ROOT / "universe.csv"
+FORMER = ROOT / "former_ciks.json"
+OUT = ROOT / "site" / "data"
+CONSTITUENTS = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
+COMPANYFACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK{:010d}.json"
+SUBMISSIONS = "https://data.sec.gov/submissions/CIK{:010d}.json"
+ARCHIVE = "https://www.sec.gov/Archives/edgar/data/{}/{}/{}"
+FILING_INDEX = "https://www.sec.gov/Archives/edgar/data/{}/{}/"
+FILING_YEARS = 3
+PAUSE = 0.12  # SEC allows 10 requests a second
+
+
+# --- universe -------------------------------------------------------------------------------
+
+def read_universe(text):
+    rows = []
+    for r in csv.DictReader(io.StringIO(text)):
+        ticker = (r.get("Symbol") or "").strip().upper()
+        cik = (r.get("CIK") or "").strip()
+        if not ticker or not cik.isdigit():
+            continue
+        rows.append({"ticker": ticker, "name": r.get("Security", "").strip(), "cik": int(cik),
+                     "sector": r.get("GICS Sector", "").strip(),
+                     "industry": r.get("GICS Sub-Industry", "").strip()})
+    return rows
+
+
+def refresh_universe():
+    """Update universe.csv from the public S&P 500 constituents list when it looks sane."""
+    try:
+        text = get(CONSTITUENTS, sec=False).decode("utf-8")
+    except (HTTPError, URLError, TimeoutError) as e:
+        print(f"Kept the saved company list: could not download it ({e}).")
+        return
+    rows = read_universe(text)
+    if not 490 <= len(rows) <= 510:
+        print(f"Kept the saved company list: the download had {len(rows)} companies.")
+        return
+    UNIVERSE.write_text(text, encoding="utf-8")
+
+
+# --- SEC access -----------------------------------------------------------------------------
+
+def get(url, sec=True, tries=4):
+    headers = {"Accept-Encoding": "gzip"}
+    if sec:
+        agent = os.environ.get("SEC_USER_AGENT", "").strip()
+        if not agent:
+            sys.exit("Set SEC_USER_AGENT to a name and contact email, as the SEC requires.")
+        headers["User-Agent"] = agent
+    for attempt in range(tries):
+        try:
+            with urlopen(Request(url, headers=headers), timeout=60) as r:
+                body = r.read()
+                if r.headers.get("Content-Encoding") == "gzip":
+                    body = gzip.decompress(body)
+                if sec:
+                    time.sleep(PAUSE)
+                return body
+        except HTTPError as e:
+            if e.code == 404 or attempt == tries - 1:
+                raise
+            time.sleep(2 ** attempt * (5 if e.code in (403, 429) else 1))
+        except (URLError, TimeoutError):
+            if attempt == tries - 1:
+                raise
+            time.sleep(2 ** attempt)
+
+
+CACHE = None  # folder for raw SEC responses (--cache), for repeated local builds
+
+
+def fetch_json(url):
+    if CACHE:
+        path = Path(CACHE) / url.rsplit("/", 1)[1]
+        if path.exists():
+            return json.loads(path.read_text())
+        body = get(url)
+        path.write_bytes(body)
+        return json.loads(body)
+    return json.loads(get(url))
+
+
+# --- filings --------------------------------------------------------------------------------
+
+def filings(submissions, cik, today=None):
+    """10-K, 10-Q and earnings 8-K (Item 2.02) filings from the last three years, newest first."""
+    today = today or date.today()
+    since = (today - timedelta(days=365 * FILING_YEARS)).isoformat()
+    recent = submissions.get("filings", {}).get("recent", {})
+    cols = ("form", "items", "filingDate", "reportDate", "accessionNumber", "primaryDocument")
+    out = []
+    ciks = recent.get("cik") or [None] * len(recent.get("form", []))
+    for form, items, filed, report, accn, doc, owner in zip(*(recent.get(c, []) for c in cols), ciks):
+        owner = owner or cik
+        if filed < since:
+            continue
+        base = form.replace("/A", "")
+        if base == "8-K":
+            if "2.02" not in (items or "").split(","):
+                continue
+            kind = "8-K Item 2.02"
+        elif base in ("10-K", "10-Q"):
+            kind = form
+        else:
+            continue
+        folder = accn.replace("-", "")
+        url = ARCHIVE.format(owner, folder, doc) if doc else FILING_INDEX.format(owner, folder)
+        out.append({"form": kind, "filed": filed, "period": report or None, "url": url})
+    out.sort(key=lambda f: f["filed"], reverse=True)
+    return out
+
+
+def add_older_filings(sub, today=None):
+    """The submissions file lists about the latest 1,000 filings. Append older pages that
+    overlap the filings window, so busy filers still show three years."""
+    today = today or date.today()
+    since = (today - timedelta(days=365 * FILING_YEARS)).isoformat()
+    recent = sub.get("filings", {}).get("recent", {})
+    for page in sub.get("filings", {}).get("files", []):
+        if page.get("filingTo", "") < since:
+            continue
+        older = fetch_json("https://data.sec.gov/submissions/" + page["name"])
+        for col in ("form", "items", "filingDate", "reportDate", "accessionNumber", "primaryDocument"):
+            recent.setdefault(col, []).extend(older.get(col, [""] * len(older.get("form", []))))
+
+
+def fetch_company(cik):
+    try:
+        cf = fetch_json(COMPANYFACTS.format(cik))
+    except HTTPError as e:
+        if e.code != 404:
+            raise
+        cf = None
+    sub = fetch_json(SUBMISSIONS.format(cik))
+    add_older_filings(sub)
+    return cf, sub
+
+
+def merge_facts(old, new):
+    """Facts of a former registrant first, then the current one, so newer filings win."""
+    if not old or not new:
+        return new or old
+    merged = {"cik": new.get("cik"), "entityName": new.get("entityName"), "facts": {"us-gaap": {}}}
+    out = merged["facts"]["us-gaap"]
+    for src in (old, new):
+        for tag, body in src.get("facts", {}).get("us-gaap", {}).items():
+            units = out.setdefault(tag, {"units": {}})["units"]
+            for unit, entries in body.get("units", {}).items():
+                units.setdefault(unit, []).extend(entries)
+    return merged
+
+
+def merge_submissions(old, new, old_cik):
+    """Add a former registrant's filings to the current list, with links under its own CIK."""
+    if not old:
+        return new
+    cols = ("form", "items", "filingDate", "reportDate", "accessionNumber", "primaryDocument")
+    recent = new.setdefault("filings", {}).setdefault("recent", {})
+    o = old.get("filings", {}).get("recent", {})
+    n = len(o.get("form", []))
+    for col in cols:
+        recent.setdefault(col, []).extend(o.get(col, [""] * n))
+    recent.setdefault("cik", [None] * (len(recent["form"]) - n)).extend([old_cik] * n)
+    return new
+
+
+# --- company record -------------------------------------------------------------------------
+
+def company_record(entry, companyfacts, submissions):
+    data = F.extract(companyfacts, (submissions or {}).get("sic")) if companyfacts else {"annual": [], "quarterly": [], "maturities": [], "maturities_as_of": None}
+    sic = str((submissions or {}).get("sic") or "")
+    rec = {
+        "ticker": entry["ticker"],
+        "name": entry["name"],
+        "cik": entry["cik"],
+        "sector": entry.get("sector", ""),
+        "industry": entry.get("industry", ""),
+        "sic": sic,
+        "sic_description": (submissions or {}).get("sicDescription") or "",
+        "fiscal_year_end": (submissions or {}).get("fiscalYearEnd") or "",
+        "edgar": f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={entry['cik']:010d}&type=&dateb=&owner=include&count=40",
+        "filings": filings(submissions, entry["cik"]) if submissions else [],
+        **data,
+    }
+    if sic in analysis.BANK_SIC or entry["ticker"] in analysis.BANK_MONITOR_TICKERS:
+        rec["bank"] = {"url": analysis.BANK_MONITOR,
+                       "covered": entry["ticker"] in analysis.BANK_MONITOR_TICKERS}
+    return rec
+
+
+def finish(companies):
+    """Add peers, peer tables and notes, then return the coverage summary."""
+    by_ticker = {c["ticker"]: c for c in companies}
+    groups = analysis.peer_groups(companies)
+    for c in companies:
+        g = groups[c["ticker"]]
+        rows = analysis.peer_table(c, g["tickers"], by_ticker)
+        c["peers"] = {
+            "sic_level": g["level"], "sic_code": g["code"],
+            "tickers": [{"ticker": t, "name": by_ticker[t]["name"]} for t in g["tickers"]],
+            "rows": rows,
+        }
+        c["note"] = analysis.research_note(c, rows, g)
+    return analysis.coverage(companies)
+
+
+def write(companies, summary, out=OUT):
+    tmp = out.with_name(out.name + ".tmp")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    (tmp / "companies").mkdir(parents=True)
+    index = []
+    for c in sorted(companies, key=lambda c: c["ticker"]):
+        (tmp / "companies" / f"{c['ticker']}.json").write_text(json.dumps(c, separators=(",", ":")), encoding="utf-8")
+        index.append({"t": c["ticker"], "n": c["name"], "s": c["sector"], "sic": c["sic"],
+                      "d": c["sic_description"]})
+    (tmp / "index.json").write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
+    meta = {"metric_list": [{"key": k, "label": l, "kind": kind} for k, l, kind in F.METRICS]}
+    (tmp / "summary.json").write_text(json.dumps({**summary, **meta}, indent=1), encoding="utf-8")
+    if out.exists():
+        shutil.rmtree(out)
+    tmp.rename(out)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser()
+    p.add_argument("--limit", type=int)
+    p.add_argument("--tickers")
+    p.add_argument("--offline", help="folder with universe.csv and <CIK>-facts.json / <CIK>-submissions.json")
+    p.add_argument("--refresh-universe", action="store_true")
+    p.add_argument("--out", default=str(OUT))
+    p.add_argument("--cache", help="keep raw SEC responses in this folder and reuse them")
+    args = p.parse_args(argv)
+    global CACHE
+    CACHE = args.cache
+    if CACHE:
+        Path(CACHE).mkdir(parents=True, exist_ok=True)
+
+    if args.refresh_universe:
+        refresh_universe()
+    src = Path(args.offline) / "universe.csv" if args.offline else UNIVERSE
+    universe = read_universe(src.read_text(encoding="utf-8"))
+    if args.tickers:
+        want = set(args.tickers.upper().split(","))
+        universe = [u for u in universe if u["ticker"] in want]
+    if args.limit:
+        universe = universe[: args.limit]
+
+    former = json.loads(FORMER.read_text()) if FORMER.exists() else {}
+    former = {k: v for k, v in former.items() if not k.startswith("_")}
+    companies, errors = [], []
+    for i, entry in enumerate(universe, 1):
+        cik = entry["cik"]
+        try:
+            if args.offline:
+                folder = Path(args.offline)
+                load = lambda name: json.loads((folder / name).read_text()) if (folder / name).exists() else None
+                cf, sub = load(f"{cik}-facts.json"), load(f"{cik}-submissions.json")
+            else:
+                cf, sub = fetch_company(cik)
+                for old in former.get(entry["ticker"], []):
+                    old_cf, old_sub = fetch_company(old)
+                    cf, sub = merge_facts(old_cf, cf), merge_submissions(old_sub, sub, old)
+            companies.append(company_record(entry, cf, sub))
+        except Exception as e:  # keep going; report at the end
+            errors.append(f"{entry['ticker']}: {e}")
+            companies.append(company_record(entry, None, None))
+        if i % 50 == 0:
+            print(f"{i} of {len(universe)} companies", flush=True)
+
+    summary = finish(companies)
+    summary["built"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    summary["errors"] = errors
+    if len(errors) > max(10, len(universe) // 10):
+        print("\n  ".join(errors[:30]))
+        sys.exit(f"{len(errors)} companies failed; not writing the site data.")
+    write(companies, summary, Path(args.out))
+    print(f"Wrote {len(companies)} companies. Complete data for {summary['complete']} "
+          f"({summary['complete_share']:.0%}); non-financial {summary['non_financial_complete']} of "
+          f"{summary['non_financial']} ({summary['non_financial_complete_share']:.0%}).")
+    for key, m in summary["metrics"].items():
+        print(f"  {m['label']:<22} {m['count']:>4}  {m['share']:.0%}")
+    if errors:
+        print(f"{len(errors)} errors:\n  " + "\n  ".join(errors[:30]))
+
+
+if __name__ == "__main__":
+    main()

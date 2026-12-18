@@ -1,0 +1,253 @@
+"""Peer groups by SIC code, peer medians and ranks, rule-based research notes and data coverage."""
+from statistics import median
+
+from facts import METRICS, METRIC_KEYS, MONTHS
+
+MIN_PEERS = 3
+BANK_SIC = {"6021", "6022", "6029", "6035", "6036"}
+BANK_MONITOR = "https://bth230-hue.github.io/regional-bank-monitor/"
+# Tickers of the parents covered by Regional Bank Monitor.
+BANK_MONITOR_TICKERS = {"RF", "CFG", "KEY", "MTB", "HBAN", "FITB", "FCNCA", "ZION", "FHN", "EWBC", "PNFP", "WAL"}
+
+
+def latest(company, key):
+    rows = company.get("annual") or []
+    if not rows:
+        return None
+    return rows[-1]["metrics"].get(key, {}).get("v")
+
+
+def peer_groups(companies):
+    """For each ticker, the peer tickers and the SIC level used.
+
+    Peers share the company's 4-digit SIC code. When fewer than three other companies share it,
+    the group widens to the 3-digit and then the 2-digit industry group. The company itself is
+    never its own peer."""
+    out = {}
+    for c in companies:
+        sic = c.get("sic") or ""
+        group = {"level": None, "code": None, "tickers": []}
+        for digits in (4, 3, 2):
+            if len(sic) < digits:
+                continue
+            code = sic[:digits]
+            tickers = sorted(o["ticker"] for o in companies
+                             if o["ticker"] != c["ticker"] and (o.get("sic") or "")[:digits] == code)
+            group = {"level": digits, "code": code, "tickers": tickers}
+            if len(tickers) >= MIN_PEERS:
+                break
+        out[c["ticker"]] = group
+    return out
+
+
+def rank_of(value, others):
+    """Rank among the company and its peers, highest first; ties share a rank."""
+    return 1 + sum(1 for o in others if o > value)
+
+
+def peer_table(company, peers, by_ticker):
+    rows = []
+    for key in METRIC_KEYS:
+        own = latest(company, key)
+        vals = [v for v in (latest(by_ticker[t], key) for t in peers) if v is not None]
+        rows.append({
+            "metric": key,
+            "value": own,
+            "median": median(vals) if vals else None,
+            "peer_count": len(vals),
+            "rank": rank_of(own, vals) if own is not None else None,
+            "of": len(vals) + 1 if own is not None else None,
+        })
+    return rows
+
+
+# --- formatting for notes -------------------------------------------------------------------
+
+def money(v):
+    a = abs(v)
+    sign = "-" if v < 0 else ""
+    if a >= 1e12:
+        return f"{sign}${a / 1e12:.2f} trillion"
+    if a >= 1e9:
+        return f"{sign}${a / 1e9:.1f} billion"
+    if a >= 1e6:
+        return f"{sign}${a / 1e6:.0f} million"
+    return f"{sign}${a:,.0f}"
+
+
+def pct(v, digits=1):
+    return f"{v * 100:.{digits}f}%"
+
+
+def pts(v):
+    return f"{abs(v) * 100:.1f} points"
+
+
+def times(v):
+    return f"{v:.1f}x"
+
+
+def fy_label(end):
+    return f"the fiscal year ended {MONTHS[int(end[5:7]) - 1]} {end[:4]}"
+
+
+def growth(a, b):
+    if a is None or b is None or b <= 0:
+        return None
+    return a / b - 1
+
+
+def relation(shown, other, higher, up, down):
+    """Word for how a value compares with another, "in line with" when they look the same."""
+    if shown == other:
+        return "in line with"
+    return up if higher else down
+
+
+def research_note(company, peers_rows, group):
+    """Four parts: what changed, what explains it, why it matters, and one question.
+
+    Built from rules over the latest two fiscal years. No number appears twice."""
+    rows = company.get("annual") or []
+    if len(rows) < 2:
+        return None
+    cur, prev = rows[-1]["metrics"], rows[-2]["metrics"]
+    v = lambda m, k: m.get(k, {}).get("v")
+    period = fy_label(rows[-1]["end"])
+    rev, rev0 = v(cur, "revenue"), v(prev, "revenue")
+    g = growth(rev, rev0)
+    om, om0 = v(cur, "operating_margin"), v(prev, "operating_margin")
+    gm, gm0 = v(cur, "gross_margin"), v(prev, "gross_margin")
+    ni, ni0 = v(cur, "net_income"), v(prev, "net_income")
+    d_om = om - om0 if om is not None and om0 is not None else None
+    d_gm = gm - gm0 if gm is not None and gm0 is not None else None
+
+    # What changed.
+    if g is not None and d_om is not None:
+        verb = "grew" if g >= 0 else "fell"
+        mv = "widened" if d_om > 0.0005 else ("narrowed" if d_om < -0.0005 else "held")
+        changed = (f"Revenue {verb} {pct(abs(g))} in {period} to {money(rev)}, and operating margin "
+                   + (f"{mv} {pts(d_om)} to {pct(om)}." if mv != "held" else f"held at {pct(om)}."))
+    elif g is not None:
+        verb = "grew" if g >= 0 else "fell"
+        changed = f"Revenue {verb} {pct(abs(g))} in {period} to {money(rev)}."
+    elif ni is not None and ni0 is not None:
+        changed = f"Net income was {money(ni)} in {period}, against {money(ni0)} a year earlier."
+    else:
+        return None
+
+    # What explains it: related metrics together.
+    explain = []
+    if d_om is not None and d_gm is not None:
+        opex = d_om - d_gm
+        if abs(d_gm) < 0.0005:
+            gross = "Gross margin was steady"
+        else:
+            gross = f"Gross margin {'rose' if d_gm > 0 else 'fell'} {pts(d_gm)}"
+        if abs(opex) < 0.0005:
+            explain.append(f"{gross}, and operating expenses kept pace with revenue.")
+        else:
+            join = "and" if abs(d_gm) < 0.0005 or (d_gm > 0) == (opex > 0) else "but"
+            cost = "grew more slowly than revenue" if opex > 0 else "grew faster than revenue"
+            effect = "added" if opex > 0 else "took"
+            prep = "to" if opex > 0 else "from"
+            explain.append(f"{gross}, {join} operating expenses {cost} and {effect} {pts(opex)} {prep} operating margin.")
+    elif d_om is not None and g is not None:
+        oi, oi0 = v(cur, "operating_income"), v(prev, "operating_income")
+        og = growth(oi, oi0)
+        if og is not None:
+            explain.append(f"Operating income {'grew' if og >= 0 else 'fell'} {pct(abs(og))}, "
+                           f"{'faster' if og > g else 'slower'} than revenue; the filings do not report a gross margin to split the cost side.")
+    ocf, ocf0 = v(cur, "ocf"), v(prev, "ocf")
+    cap, cap0 = v(cur, "capex"), v(prev, "capex")
+    fcf = v(cur, "fcf")
+    og, cg = growth(ocf, ocf0), growth(cap, cap0)
+    if fcf is not None and og is not None and cg is not None:
+        explain.append(f"Free cash flow came to {money(fcf)}: operating cash flow "
+                       f"{'rose' if og >= 0 else 'fell'} {pct(abs(og))} while capital spending "
+                       f"{'rose' if cg >= 0 else 'fell'} {pct(abs(cg))}.")
+    elif ni is not None and ni0 is not None and g is not None:
+        ng = growth(ni, ni0)
+        if ng is not None:
+            explain.append(f"Net income {'rose' if ng >= 0 else 'fell'} {pct(abs(ng))}.")
+    if not explain:
+        explain.append("The filings do not report the margin and cash-flow detail needed to explain the change.")
+
+    # Why it matters: position against peers.
+    by_metric = {r["metric"]: r for r in peers_rows}
+    matters = []
+    level = f"SIC {group['code']}" if group.get("code") else "its industry"
+    om_row = by_metric.get("operating_margin", {})
+    if om is not None and om_row.get("median") is not None:
+        side = relation(pct(om), pct(om_row["median"]), om > om_row["median"], "above", "below")
+        matters.append(f"That margin ranks {om_row['rank']} of {om_row['of']} among {level} peers, "
+                       f"{side} their median{'' if side == 'in line with' else ' of ' + pct(om_row['median'])}, which sets how much room the company has to absorb cost pressure.")
+    nd = by_metric.get("net_debt_to_ebitda", {})
+    if nd.get("value") is not None and nd.get("median") is not None:
+        if times(nd["value"]) == times(nd["median"]):
+            matters.append(f"Net debt stands at {times(nd['value'])} EBITDA, in line with the peer median, "
+                           "which affects how freely it can fund buybacks, acquisitions or a downturn.")
+        else:
+            side = "more" if nd["value"] > nd["median"] else "less"
+            lead = (f"Cash exceeds debt by {times(-nd['value'])} EBITDA" if nd["value"] < 0
+                    else f"Net debt stands at {times(nd['value'])} EBITDA")
+            matters.append(f"{lead}, {side} leverage than the peer median of "
+                           f"{times(nd['median'])}, which affects how freely it can fund buybacks, acquisitions or a downturn.")
+    elif v(cur, "net_debt") is not None and v(cur, "net_debt") < 0:
+        matters.append("Cash exceeds debt, so leverage does not constrain its choices.")
+    if not matters:
+        matters.append("Too few peers report comparable figures to place the result against the industry.")
+
+    # One question.
+    nd_v = v(cur, "net_debt_to_ebitda")
+    if (company.get("sic") or "")[:2] in ("60", "61", "62"):
+        q = "How much of the change in earnings came from net interest income, and how much from credit costs?"
+    elif fcf is not None and og is not None and cg is not None and cg - og > 0.10 and fcf < (v(prev, "fcf") or fcf):
+        q = "Which projects are behind the higher capital spending, and when should they start adding to operating cash flow?"
+    elif nd_v is not None and nd_v > 3:
+        due = max(company.get("maturities") or [], key=lambda m: m["v"], default=None)
+        when = f" coming due in the {due['label'].lower()}" if due and due["label"].startswith("12") else ""
+        q = f"How will the company refinance the debt{when}, and at what interest rate?"
+    elif d_om is not None and d_om < -0.02:
+        q = "Which costs drove the margin decline, and how much of it does management expect to reverse?"
+    elif d_om is not None and d_om > 0.02:
+        q = "Did the margin gain come from pricing, mix or cost cuts, and which part is likely to last?"
+    elif g is not None and g < 0:
+        q = "Is the revenue decline from volume or price, and has it stopped in the latest quarter?"
+    elif om is not None and om_row.get("median") is not None:
+        q = "What would have to change for the company to move its operating margin relative to the peer median?"
+    else:
+        q = "Which business line drove the change in revenue, and is that trend continuing in the latest quarter?"
+    return {"changed": changed, "explains": " ".join(explain), "matters": " ".join(matters), "question": q}
+
+
+def complete(company):
+    rows = company.get("annual") or []
+    if not rows:
+        return False
+    return all(rows[-1]["metrics"][k].get("v") is not None for k in METRIC_KEYS)
+
+
+def coverage(companies):
+    """Share of companies whose latest fiscal year has each metric, and every metric."""
+    n = len(companies)
+    per = {}
+    for key, label, _ in METRICS:
+        have = sum(1 for c in companies if latest(c, key) is not None)
+        per[key] = {"label": label, "count": have, "share": have / n if n else 0}
+    full = sum(1 for c in companies if complete(c))
+    fails = sum(1 for c in companies for r in (c.get("annual") or []) + (c.get("quarterly") or [])
+                for cell in r["metrics"].values() if str(cell.get("why", "")).startswith("failed check"))
+    non_fin = [c for c in companies if not (c.get("sic") or "").startswith(("60", "61", "62", "63", "64", "67"))]
+    full_nf = sum(1 for c in non_fin if complete(c))
+    return {
+        "companies": n,
+        "complete": full,
+        "complete_share": full / n if n else 0,
+        "non_financial": len(non_fin),
+        "non_financial_complete": full_nf,
+        "non_financial_complete_share": full_nf / len(non_fin) if non_fin else 0,
+        "with_annual_data": sum(1 for c in companies if c.get("annual")),
+        "failed_checks": fails,
+        "metrics": per,
+    }

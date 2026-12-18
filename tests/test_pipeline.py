@@ -1,0 +1,319 @@
+"""Offline tests: synthetic SEC companyfacts and submissions, no network."""
+import json
+import math
+import re
+import sys
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import analysis  # noqa: E402
+import build  # noqa: E402
+import facts as F  # noqa: E402
+
+YEARS = [2021, 2022, 2023, 2024, 2025]
+
+
+def fact(val, end, start=None, form="10-K", filed=None):
+    e = {"val": val, "end": end, "form": form, "filed": filed or (end[:4] + "-12-31" if form.startswith("10-Q") else str(int(end[:4]) + 1) + "-02-15")}
+    if start:
+        e["start"] = start
+    return e
+
+
+class Builder:
+    """Minimal companyfacts JSON with calendar fiscal years."""
+
+    def __init__(self):
+        self.tags = {}
+
+    def add(self, tag, entries, unit="USD"):
+        self.tags.setdefault(tag, {"units": {}})["units"].setdefault(unit, []).extend(entries)
+        return self
+
+    def annual(self, tag, values, unit="USD"):
+        return self.add(tag, [fact(v, f"{y}-12-31", f"{y}-01-01") for y, v in zip(YEARS, values)], unit)
+
+    def instant(self, tag, values):
+        return self.add(tag, [fact(v, f"{y}-12-31") for y, v in zip(YEARS, values)])
+
+    def json(self):
+        return {"cik": 1, "entityName": "Test", "facts": {"us-gaap": self.tags}}
+
+
+def standard(rev=(100, 110, 120, 130, 150), cogs=(60, 64, 70, 75, 84), oi=(20, 22, 25, 27, 33)):
+    b = Builder()
+    M = 1e9
+    b.annual("RevenueFromContractWithCustomerExcludingAssessedTax", [v * M for v in rev])
+    b.annual("CostOfRevenue", [v * M for v in cogs])
+    b.annual("OperatingIncomeLoss", [v * M for v in oi])
+    b.annual("NetIncomeLoss", [v * 0.75 * M for v in oi])
+    b.annual("EarningsPerShareDiluted", [v * 0.1 for v in oi], unit="USD/shares")
+    b.annual("NetCashProvidedByUsedInOperatingActivities", [v * 1.2 * M for v in oi])
+    b.annual("PaymentsToAcquirePropertyPlantAndEquipment", [5 * M, 6 * M, 6 * M, 7 * M, 12 * M])
+    b.annual("InterestExpense", [2 * M] * 5)
+    b.annual("DepreciationDepletionAndAmortization", [4 * M] * 5)
+    b.annual("IncomeTaxExpenseBenefit", [v * 0.2 * M for v in oi])
+    b.annual("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", [v * M for v in oi])
+    b.instant("LongTermDebtNoncurrent", [40 * M] * 5)
+    b.instant("LongTermDebtCurrent", [5 * M] * 5)
+    b.instant("CashAndCashEquivalentsAtCarryingValue", [10 * M] * 5)
+    b.instant("StockholdersEquity", [80 * M] * 5)
+    return b
+
+
+def latest_metrics(cf, sic=""):
+    return F.extract(cf, sic)["annual"][-1]["metrics"]
+
+
+class TagMapping(unittest.TestCase):
+    def test_metrics_and_sources(self):
+        m = latest_metrics(standard().json())
+        self.assertEqual(m["revenue"]["v"], 150e9)
+        self.assertEqual(m["revenue"]["src"], "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax")
+        self.assertAlmostEqual(m["gross_margin"]["v"], (150 - 84) / 150)
+        self.assertIn("CostOfRevenue", m["gross_margin"]["src"])
+        self.assertAlmostEqual(m["operating_margin"]["v"], 33 / 150)
+        self.assertAlmostEqual(m["fcf"]["v"], 33 * 1.2e9 - 12e9)
+        self.assertEqual(m["total_debt"]["v"], 45e9)
+        self.assertEqual(m["total_debt"]["src"], "us-gaap:LongTermDebtNoncurrent + us-gaap:LongTermDebtCurrent")
+        self.assertAlmostEqual(m["net_debt_to_ebitda"]["v"], 35 / 37)
+        self.assertAlmostEqual(m["interest_coverage"]["v"], 33 / 2)
+        self.assertAlmostEqual(m["roic"]["v"], 33 * 0.8 / (45 + 80 - 10))
+        self.assertIn("effective tax rate", m["roic"]["src"])
+        for row in F.extract(standard().json())["annual"]:
+            for key in F.METRIC_KEYS:
+                cell = row["metrics"][key]
+                self.assertTrue(cell.get("src") or cell.get("why"), key)
+
+    def test_revenue_takes_larger_total(self):
+        b = standard()
+        b.annual("Revenues", [v * 1e9 for v in (101, 111, 121, 131, 160)])
+        m = latest_metrics(b.json())
+        self.assertEqual(m["revenue"]["v"], 160e9)
+        self.assertEqual(m["revenue"]["src"], "us-gaap:Revenues")
+
+    def test_fallback_tag_and_five_years(self):
+        b = Builder()
+        b.annual("SalesRevenueNet", [1e9] * 5)
+        b.annual("NetIncomeLoss", [1e8] * 5)
+        out = F.extract(b.json())
+        self.assertEqual(len(out["annual"]), 5)
+        self.assertEqual(out["annual"][0]["metrics"]["revenue"]["src"], "us-gaap:SalesRevenueNet")
+        self.assertEqual(out["annual"][-1]["metrics"]["gross_margin"], {"v": None, "why": "not reported"})
+
+    def test_latest_filing_wins(self):
+        b = standard()
+        b.add("RevenueFromContractWithCustomerExcludingAssessedTax",
+              [fact(155e9, "2025-12-31", "2025-01-01", filed="2027-02-15")])
+        self.assertEqual(latest_metrics(b.json())["revenue"]["v"], 155e9)
+
+    def test_trailing_twelve_months_in_10q_is_not_a_fiscal_year(self):
+        b = standard()
+        b.add("NetCashProvidedByUsedInOperatingActivities",
+              [fact(9e9, "2026-09-30", "2025-10-01", form="10-Q", filed="2026-10-30")])
+        ends = [r["end"] for r in F.extract(b.json())["annual"]]
+        self.assertEqual(ends[-1], "2025-12-31")
+        self.assertEqual(len(ends), 5)
+
+
+class Quarters(unittest.TestCase):
+    def build(self):
+        b = Builder()
+        tag = "RevenueFromContractWithCustomerExcludingAssessedTax"
+        cash = "NetCashProvidedByUsedInOperatingActivities"
+        for y in (2024, 2025):
+            b.add(tag, [fact(10, f"{y}-03-31", f"{y}-01-01", "10-Q"), fact(11, f"{y}-06-30", f"{y}-04-01", "10-Q"),
+                        fact(12, f"{y}-09-30", f"{y}-07-01", "10-Q"), fact(50, f"{y}-12-31", f"{y}-01-01", "10-K")])
+            b.add(cash, [fact(3, f"{y}-03-31", f"{y}-01-01", "10-Q"), fact(7, f"{y}-06-30", f"{y}-01-01", "10-Q"),
+                         fact(12, f"{y}-09-30", f"{y}-01-01", "10-Q"), fact(20, f"{y}-12-31", f"{y}-01-01", "10-K")])
+        b.add("EarningsPerShareDiluted", [fact(1.0, "2025-09-30", "2025-07-01", "10-Q"),
+                                          fact(4.5, "2025-12-31", "2025-01-01", "10-K")], unit="USD/shares")
+        return F.extract(b.json())["quarterly"]
+
+    def test_eight_quarters_with_derived_values(self):
+        q = self.build()
+        self.assertEqual(len(q), 8)
+        self.assertEqual(q[-1]["end"], "2025-12-31")
+        self.assertEqual(q[-1]["metrics"]["revenue"]["v"], 17)  # FY less Q1 + Q2 + Q3
+        self.assertIn("annual value less the three reported quarters", q[-1]["metrics"]["revenue"]["src"])
+        self.assertIn("annual value less year-to-date", q[-1]["metrics"]["ocf"]["src"])
+        self.assertEqual(q[-3]["metrics"]["ocf"]["v"], 4)   # 6M less 3M
+        self.assertEqual(q[-2]["metrics"]["ocf"]["v"], 5)   # 9M less 6M
+        self.assertEqual(q[-1]["metrics"]["ocf"]["v"], 8)   # FY less 9M
+
+    def test_eps_is_never_derived(self):
+        q = self.build()
+        self.assertEqual(q[-2]["metrics"]["eps_diluted"]["v"], 1.0)
+        self.assertIsNone(q[-1]["metrics"]["eps_diluted"]["v"])
+
+
+class Validation(unittest.TestCase):
+    def test_impossible_and_non_finite_values(self):
+        b = standard(cogs=(60, 64, 70, 75, -10))
+        m = latest_metrics(b.json())
+        self.assertIsNone(m["gross_margin"]["v"])
+        self.assertTrue(m["gross_margin"]["why"].startswith("failed check"))
+        cells = F.validate({"cash": {"v": float("inf"), "src": "x"}, "net_income": {"v": None}, "eps_diluted": {"v": None}})
+        self.assertTrue(cells["cash"]["why"].startswith("failed check"))
+        cells = F.validate({"revenue": {"v": -5.0, "src": "x"}, "net_income": {"v": None}, "eps_diluted": {"v": None}})
+        self.assertIsNone(cells["revenue"]["v"])
+
+    def test_not_meaningful_ratios(self):
+        b = standard(oi=(20, 22, 25, 27, -30))
+        m = latest_metrics(b.json())
+        self.assertIsNone(m["net_debt_to_ebitda"]["v"])
+        self.assertIn("EBITDA", m["net_debt_to_ebitda"]["why"])
+        b = Builder()
+        b.annual("Revenues", [1e9] * 5).annual("OperatingIncomeLoss", [1e8] * 5).annual("InterestExpense", [0] * 5)
+        self.assertIn("no interest", latest_metrics(b.json())["interest_coverage"]["why"])
+
+    def test_no_value_is_guessed(self):
+        b = Builder()
+        b.annual("Revenues", [1e9] * 5)
+        m = latest_metrics(b.json())
+        for key in F.METRIC_KEYS:
+            if key != "revenue":
+                self.assertIsNone(m[key]["v"], key)
+
+    def test_ebit_fallback_is_labelled(self):
+        b = standard()
+        b.tags.pop("OperatingIncomeLoss")
+        m = latest_metrics(b.json())
+        self.assertIsNone(m["operating_margin"]["v"])
+        self.assertIn("EBIT (pretax income + interest expense)", m["interest_coverage"]["src"])
+
+    def test_banks(self):
+        b = Builder()
+        b.annual("InterestIncomeExpenseNet", [5e9] * 5).annual("NoninterestIncome", [2e9] * 5)
+        b.annual("NetIncomeLoss", [1e9] * 5).annual("OperatingIncomeLoss", [5e7] * 5)
+        m = latest_metrics(b.json(), "6021")
+        self.assertEqual(m["revenue"]["v"], 7e9)
+        self.assertIn("NoninterestIncome", m["revenue"]["src"])
+        self.assertIn("not meaningful", m["operating_margin"]["why"])
+        self.assertIn("not meaningful", m["net_debt_to_ebitda"]["why"])
+
+    def test_maturities(self):
+        b = standard()
+        b.add("LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths", [fact(5e9, "2025-12-31")])
+        b.add("LongTermDebtMaturitiesRepaymentsOfPrincipalAfterYearFive", [fact(20e9, "2025-12-31")])
+        out = F.extract(b.json())
+        self.assertEqual([m["label"] for m in out["maturities"]], ["12 months to Dec 2026", "After year 5"])
+
+
+def company(ticker, sic, om):
+    return {"ticker": ticker, "name": ticker, "sic": sic,
+            "annual": [{"end": "2025-12-31", "metrics": {k: {"v": (om if k == "operating_margin" else None)} for k in F.METRIC_KEYS}}]}
+
+
+class Peers(unittest.TestCase):
+    def test_groups_exclude_self_and_widen(self):
+        cs = [company("A", "3571", .1), company("B", "3571", .2), company("C", "3571", .3), company("D", "3571", .4),
+              company("E", "3572", .5), company("F", "2834", .6)]
+        g = analysis.peer_groups(cs)
+        self.assertEqual(g["A"], {"level": 4, "code": "3571", "tickers": ["B", "C", "D"]})
+        self.assertEqual(g["E"]["level"], 3)
+        self.assertNotIn("E", g["E"]["tickers"])
+        self.assertEqual(g["F"]["tickers"], [])
+
+    def test_median_and_rank(self):
+        cs = {c["ticker"]: c for c in [company("A", "1", .3), company("B", "1", .1), company("C", "1", .3), company("D", "1", .5)]}
+        row = next(r for r in analysis.peer_table(cs["A"], ["B", "C", "D"], cs) if r["metric"] == "operating_margin")
+        self.assertEqual(row["median"], .3)
+        self.assertEqual((row["rank"], row["of"]), (2, 4))
+        self.assertEqual(row["peer_count"], 3)
+
+
+NUM = re.compile(r"-?\$?\d[\d,]*(?:\.\d+)?(?:%|x| billion| million| trillion| points)?")
+
+
+class Notes(unittest.TestCase):
+    def note_for(self, cf, peers=None):
+        c = {"ticker": "T", "name": "T", "sic": "3571", **F.extract(cf, "3571")}
+        others = peers or []
+        everyone = {x["ticker"]: x for x in [c] + others}
+        rows = analysis.peer_table(c, [o["ticker"] for o in others], everyone)
+        return analysis.research_note(c, rows, {"code": "3571"})
+
+    def test_four_parts_and_no_repeated_number(self):
+        peer = {"ticker": "P", "name": "P", "sic": "3571", **F.extract(standard(oi=(10, 10, 10, 10, 10)).json(), "3571")}
+        for cf in (standard().json(), standard(oi=(20, 22, 25, 27, 10)).json(), standard(rev=(100, 110, 120, 130, 120)).json()):
+            n = self.note_for(cf, [peer])
+            self.assertEqual(set(n), {"changed", "explains", "matters", "question"})
+            self.assertEqual(n["question"].count("?"), 1)
+            nums = NUM.findall(" ".join(n.values()))
+            self.assertEqual(len(nums), len(set(nums)), nums)
+
+    def test_needs_two_years(self):
+        b = Builder()
+        b.add("Revenues", [fact(1e9, "2025-12-31", "2025-01-01")])
+        self.assertIsNone(self.note_for(b.json()))
+
+
+class Filings(unittest.TestCase):
+    def test_filter_and_links(self):
+        sub = {"filings": {"recent": {
+            "form": ["10-Q", "8-K", "8-K", "4", "10-K", "10-K"],
+            "items": ["", "2.02,9.01", "5.07", "", "", ""],
+            "filingDate": ["2026-11-01", "2026-10-28", "2026-09-01", "2026-08-01", "2026-02-01", "2020-02-01"],
+            "reportDate": ["2026-09-30", "2026-10-28", "", "", "2025-12-31", "2019-12-31"],
+            "accessionNumber": ["0000000001-26-000001", "0000000001-26-000002", "x", "y", "0000000001-26-000003", "z"],
+            "primaryDocument": ["q.htm", "ex.htm", "", "", "k.htm", ""],
+        }}}
+        out = build.filings(sub, 1, today=date(2026, 12, 18))
+        self.assertEqual([f["form"] for f in out], ["10-Q", "8-K Item 2.02", "10-K"])
+        self.assertEqual(out[0]["url"], "https://www.sec.gov/Archives/edgar/data/1/000000000126000001/q.htm")
+
+    def test_former_cik_filings_link_under_old_cik(self):
+        new = {"filings": {"recent": {"form": ["10-Q"], "items": [""], "filingDate": ["2026-11-01"], "reportDate": ["2026-09-30"],
+                                      "accessionNumber": ["0000000002-26-000001"], "primaryDocument": ["a.htm"]}}}
+        old = {"filings": {"recent": {"form": ["10-K"], "items": [""], "filingDate": ["2026-02-01"], "reportDate": ["2025-12-31"],
+                                      "accessionNumber": ["0000000001-26-000001"], "primaryDocument": ["b.htm"]}}}
+        out = build.filings(build.merge_submissions(old, new, 1), 2, today=date(2026, 12, 18))
+        self.assertIn("/data/2/", out[0]["url"])
+        self.assertIn("/data/1/", out[1]["url"])
+
+    def test_merge_facts_newer_registrant_wins(self):
+        old = standard().json()
+        new = Builder().add("RevenueFromContractWithCustomerExcludingAssessedTax",
+                            [fact(999e9, "2025-12-31", "2025-01-01", filed="2026-11-01")]).json()
+        m = latest_metrics(build.merge_facts(old, new))
+        self.assertEqual(m["revenue"]["v"], 999e9)
+        self.assertEqual(m["operating_margin"]["v"], 33e9 / 999e9)
+
+
+class EndToEnd(unittest.TestCase):
+    def test_offline_build_and_coverage(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "universe.csv").write_text(
+                "Symbol,Security,GICS Sector,GICS Sub-Industry,Headquarters Location,Date added,CIK,Founded\n"
+                "AAA,Alpha,Tech,Hardware,x,2000-01-01,1,1900\nBBB,Beta,Tech,Hardware,x,2000-01-01,2,1900\n"
+                "CCC,Gamma Bank,Financials,Banks,x,2000-01-01,3,1900\n")
+            sub = lambda sic: {"sic": sic, "sicDescription": "D", "fiscalYearEnd": "1231", "filings": {"recent": {}}}
+            (d / "1-facts.json").write_text(json.dumps(standard().json()))
+            (d / "1-submissions.json").write_text(json.dumps(sub("3571")))
+            (d / "2-facts.json").write_text(json.dumps(standard(oi=(10, 10, 10, 10, 10)).json()))
+            (d / "2-submissions.json").write_text(json.dumps(sub("3571")))
+            (d / "3-submissions.json").write_text(json.dumps(sub("6022")))
+            out = d / "out"
+            build.main(["--offline", str(d), "--out", str(out)])
+            index = json.loads((out / "index.json").read_text())
+            self.assertEqual([c["t"] for c in index], ["AAA", "BBB", "CCC"])
+            a = json.loads((out / "companies" / "AAA.json").read_text())
+            self.assertEqual(a["peers"]["tickers"], [{"ticker": "BBB", "name": "Beta"}])
+            self.assertIsNotNone(a["note"])
+            self.assertEqual(json.loads((out / "companies" / "CCC.json").read_text())["bank"]["url"], analysis.BANK_MONITOR)
+            s = json.loads((out / "summary.json").read_text())
+            self.assertEqual((s["companies"], s["complete"]), (3, 2))
+            self.assertEqual((s["non_financial"], s["non_financial_complete"]), (2, 2))
+            for f in (out / "companies").iterdir():
+                json.loads(f.read_text(), parse_constant=lambda c: self.fail(f"non-finite value in {f.name}"))
+
+
+if __name__ == "__main__":
+    unittest.main()

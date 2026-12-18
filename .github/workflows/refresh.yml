@@ -1,0 +1,74 @@
+# Weekly refresh. Every Monday this downloads each S&P 500 company's SEC companyfacts and
+# filing list, runs the checks, saves the rebuilt data to the repository and publishes the
+# site to GitHub Pages. A push that changes the page or the code republishes without a refresh.
+# One-time setup: add a repository variable SEC_USER_AGENT (Settings > Secrets and variables >
+# Actions > Variables) with a name and contact email, as the SEC requires, and set Pages to
+# deploy from GitHub Actions.
+name: Weekly SEC refresh
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 11 * * 1"   # Mondays at 11:23 UTC
+  push:
+    branches: [main]
+    paths:
+      - site/index.html
+      - site/favicon.svg
+      - build.py
+      - facts.py
+      - analysis.py
+      - tests/**
+      - .github/workflows/refresh.yml
+concurrency:
+  group: pages
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: write   # lets the job save the rebuilt data
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Run offline tests
+        run: python -m unittest discover -s tests -v
+      - name: Download SEC data and rebuild
+        if: github.event_name != 'push'
+        env:
+          SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT }}
+        run: python build.py --refresh-universe
+      - name: Save the rebuilt data
+        if: github.event_name != 'push'
+        run: |
+          git add -A -- site/data universe.csv
+          if git diff --cached --quiet; then
+            echo "No changes in the data."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Weekly SEC data refresh"
+            git pull --rebase origin main
+            git push origin HEAD:refs/heads/main
+          fi
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish the site
+        id: deployment
+        uses: actions/deploy-pages@v5

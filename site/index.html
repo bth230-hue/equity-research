@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Equity Research Lookup | S&amp;P 500 fundamentals from SEC filings</title>
+<meta name="description" content="Five years and eight quarters of fundamentals for every S&amp;P 500 company, built from SEC XBRL filings, with SIC peer medians, credit metrics, filings and a research note.">
+<meta name="theme-color" content="#112e39">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+:root{--ink:#112e39;--sea:#00796c;--mist:#e3f5ef;--faint:#f4f7f8;--muted:#506875;--rule:#dce5e6;--gold:#935416;--bar:#00796c;--bar-neg:#b4532a;--surface:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--faint);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}
+a{color:var(--sea);font-weight:600;text-underline-offset:3px}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #db8b30;outline-offset:2px}
+button,select,input{font:inherit;color:inherit}
+header{background:var(--ink);color:#fff}
+header>div,main,footer{max-width:1180px;width:93%;margin:auto}
+header>div{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;min-height:60px;padding:10px 0}
+.brand{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none;font-weight:650;font-size:16px}
+.brand svg{width:26px;height:26px}
+header nav a{color:#fff;font-size:13px;font-weight:600;margin-left:14px}
+h1,h2,h3,p{margin:0}
+h1{font:500 clamp(28px,3.4vw,40px)/1.18 Georgia,serif;letter-spacing:-1px;margin:4px 0 6px}
+h2{font-size:18px;letter-spacing:-.3px;margin-bottom:10px}
+.caps{display:block;font:bold 11px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;letter-spacing:1.3px;text-transform:uppercase;color:var(--sea)}
+.dim,small{color:var(--muted);font-size:13px}
+.top{padding:26px 0 18px}
+.panel{background:var(--surface);border:1px solid var(--rule);border-radius:12px;padding:20px 24px;margin-bottom:16px;min-width:0}
+.grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px}
+.grid>.panel{margin-bottom:0}
+.stack{display:flex;flex-direction:column;gap:16px;margin-bottom:16px}
+.search{position:relative;max-width:640px}
+.search input{width:100%;padding:13px 14px;font-size:17px;border:1px solid #bacbce;border-radius:8px;background:#fff}
+.results{list-style:none;margin:6px 0 0;padding:0;border:1px solid var(--rule);border-radius:8px;background:#fff;max-height:380px;overflow:auto}
+.results:empty{display:none}
+.results li a{display:flex;gap:12px;align-items:baseline;padding:9px 12px;text-decoration:none;color:var(--ink);font-weight:500;border-top:1px solid var(--rule)}
+.results li:first-child a{border-top:0}
+.results li a b{min-width:64px;color:var(--sea)}
+.results li a[aria-selected=true],.results li a:hover{background:var(--mist)}
+.results li a span.dim{margin-left:auto;text-align:right}
+.banner{background:#e4f0fb;color:#173f63;padding:12px 14px;border-radius:8px;margin-bottom:16px;font-size:14px}
+.note{background:#10343e;color:#fff}
+.note .caps{color:#a4e5d1}
+.note h3{font:500 22px/1.2 Georgia,serif;margin:4px 0 12px}
+.note dl{margin:0}.note dt{font:bold 11px/1.4 -apple-system,sans-serif;letter-spacing:1.1px;text-transform:uppercase;color:#a4e5d1;margin-top:12px}.note dd{margin:3px 0 0;color:#e0edf0;font-size:14px}
+.note .q{border-top:1px solid #42616b;margin-top:14px;padding-top:12px;font-size:15px;color:#fff}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:12px}
+.controls label{display:block;font:bold 10px/1.4 -apple-system,sans-serif;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+select{display:block;margin-top:4px;padding:8px 10px;border:1px solid #bacbce;border-radius:6px;background:#fff;font-weight:600}
+.toggle{display:inline-flex;border:1px solid #bacbce;border-radius:6px;overflow:hidden}
+.toggle button{border:0;background:#fff;padding:8px 14px;font-weight:600;cursor:pointer}
+.toggle button[aria-pressed=true]{background:var(--ink);color:#fff}
+#chart{position:relative}
+#chart svg{display:block;width:100%;overflow:visible}
+#chart text{fill:var(--muted);font-size:11px}
+#chart .grid line{stroke:var(--rule)}
+#chart .zero{stroke:#8ea2a8}
+#chart .hit{fill:transparent;cursor:default}
+#chart .bar.hl{opacity:.8}
+#chart .nr{fill:var(--muted);font-size:10.5px;font-style:italic}
+.tip{position:absolute;pointer-events:none;background:#102f3a;color:#fff;font-size:12px;line-height:1.5;padding:7px 10px;border-radius:6px;max-width:300px;box-shadow:0 3px 6px #0002;z-index:3}
+.tip[hidden]{display:none}
+.scroller{overflow:auto}
+table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px}
+th,td{padding:8px 10px;border-top:1px solid var(--rule);text-align:right}
+th:first-child,td:first-child{text-align:left}
+thead th{background:#f4f8f9;color:var(--muted);font-size:12px;font-weight:600;border-top:0}
+tbody th{font-weight:600}
+td.nr{color:var(--muted);font-size:12px;font-style:italic}
+td[title]{cursor:help}
+.peers-list{font-size:13px;color:var(--muted);margin-top:10px;white-space:normal}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px}
+.kpi{border:1px solid var(--rule);border-radius:8px;padding:10px 12px}
+.kpi b{display:block;font-size:22px;letter-spacing:-.5px}
+.kpi.nr b{font-size:14px;font-weight:500;font-style:italic;color:var(--muted)}
+.mat{display:grid;grid-template-columns:max-content 1fr max-content;gap:6px 12px;align-items:center;font-size:13px}
+.mat .track{height:12px}
+.mat .fill{height:12px;background:var(--bar);border-radius:0 4px 4px 0;min-width:1px}
+.timeline{list-style:none;margin:0;padding:0;max-height:520px;overflow:auto}
+.timeline li{display:grid;grid-template-columns:96px 128px 1fr;gap:8px;padding:7px 0;border-top:1px solid var(--rule);font-size:14px;align-items:baseline}
+.badge{display:inline-block;font-size:11px;font-weight:700;padding:2px 7px;border-radius:4px;background:var(--mist);color:#004f49}
+.badge.k{background:#fff1d8;color:#694400}.badge.e{background:#e4f0fb;color:#173f63}
+.cov td,.cov th{padding:6px 10px}
+.meter{display:inline-block;width:110px;height:8px;background:#e8eef0;border-radius:4px;vertical-align:middle;margin-left:8px;overflow:hidden}.meter i{display:block;height:8px;background:var(--sea);border-radius:4px}
+.empty{color:var(--muted);font-style:italic;font-size:14px}
+code{font:12.5px/1.4 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.methods{font-size:14px}.methods li{margin:6px 0}
+footer{padding:14px 0 28px;color:var(--muted);font-size:12px}
+@media(max-width:900px){.grid{grid-template-columns:1fr}.panel{padding:16px}.timeline li{grid-template-columns:86px 110px 1fr}}
+@media(prefers-color-scheme:dark){
+ :root{--ink:#e8f0f2;--faint:#0f1c21;--muted:#9bb0b8;--rule:#2a3d44;--mist:#173a37;--surface:#15262c;--bar:#2bb3a2;--bar-neg:#e0805a;--sea:#4cc9b6}
+ header{background:#0a1418}.note{background:#0b2228}
+ .search input,select,.toggle button,.results{background:#15262c;border-color:#3b5058}
+ thead th{background:#1b2f36}.kpi{border-color:var(--rule)}
+ .badge{background:#173a37;color:#bdeee2}.badge.k{background:#3d2e10;color:#f6d79c}.badge.e{background:#16304a;color:#bcd9f5}
+ .banner{background:#16304a;color:#d6e8f8}.meter{background:#2a3d44}
+}
+</style>
+</head>
+<body>
+<header><div>
+ <a class="brand" href="#/"><svg viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="15" width="5" height="10" rx="1.5" fill="#bdedde"/><rect x="11.5" y="9" width="5" height="16" rx="1.5" fill="#bdedde"/><rect x="21" y="3" width="5" height="22" rx="1.5" fill="#bdedde"/></svg>Equity Research Lookup</a>
+ <nav><a href="#/">Search</a><a href="https://bth230-hue.github.io/regional-bank-monitor/">Regional Bank Monitor</a></nav>
+</div></header>
+<main id="app"><p class="top dim">Loading…</p></main>
+<footer id="foot"></footer>
+<div class="tip" id="tip" hidden></div>
+<script>
+"use strict";
+const BANK_MONITOR = "https://bth230-hue.github.io/regional-bank-monitor/";
+const state = {index: null, summary: null, metrics: [], cache: {}, freq: "annual", metric: "revenue"};
+const app = document.getElementById("app");
+const tip = document.getElementById("tip");
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function money(v){const a=Math.abs(v),s=v<0?"-":"";if(a>=1e12)return s+"$"+(a/1e12).toFixed(2)+"T";if(a>=1e9)return s+"$"+(a/1e9).toFixed(1)+"B";if(a>=1e6)return s+"$"+(a/1e6).toFixed(0)+"M";return s+"$"+a.toLocaleString("en-US",{maximumFractionDigits:0})}
+function fmt(v, kind){
+  if (v === null || v === undefined) return null;
+  if (kind === "usd") return money(v);
+  if (kind === "pct") return (v*100).toFixed(1) + "%";
+  if (kind === "x") return v.toFixed(1) + "x";
+  if (kind === "eps") return (v<0?"-$":"$") + Math.abs(v).toFixed(2);
+  return String(v);
+}
+const kindOf = key => (state.metrics.find(m => m.key === key) || {}).kind;
+const labelOf = key => (state.metrics.find(m => m.key === key) || {}).label || key;
+const mon = end => MONTHS[+end.slice(5,7)-1] + " " + end.slice(0,4);
+function periodLabel(row, freq){ return freq === "annual" ? "FY " + mon(row.end) : "Q " + mon(row.end); }
+const shortLabel = (row, freq) => freq === "annual" ? "FY" + row.end.slice(2,4) + " (" + MONTHS[+row.end.slice(5,7)-1] + ")" : MONTHS[+row.end.slice(5,7)-1] + " " + row.end.slice(2,4);
+
+async function getJSON(url){ const r = await fetch(url); if(!r.ok) throw new Error(r.status + " " + url); return r.json(); }
+
+async function boot(){
+  try {
+    [state.index, state.summary] = await Promise.all([getJSON("data/index.json"), getJSON("data/summary.json")]);
+    state.metrics = state.summary.metric_list;
+  } catch (e) {
+    app.innerHTML = '<p class="top">The data has not been built yet. Run <code>python build.py</code> or the weekly workflow.</p>';
+    return;
+  }
+  document.getElementById("foot").innerHTML = `Data: SEC EDGAR XBRL company facts and submissions, built ${esc(state.summary.built || "")} UTC. Not investment advice. Figures are as filed; "not reported" means the filings do not tag the value, or it failed a check.`;
+  window.addEventListener("hashchange", route);
+  route();
+}
+
+function route(){
+  hideTip();
+  const m = location.hash.match(/^#\/([A-Za-z0-9.\-]+)/);
+  if (m) showCompany(m[1].toUpperCase()); else showHome();
+}
+
+// ---------------- home ----------------
+function searchBox(autofocus){
+  return `<div class="search" role="search">
+    <label class="caps" for="q">Find a company</label>
+    <input id="q" type="search" placeholder="Ticker or company name, e.g. AAPL or Costco" autocomplete="off" ${autofocus?"autofocus":""} aria-controls="results" aria-autocomplete="list">
+    <ul class="results" id="results" role="listbox"></ul></div>`;
+}
+function wireSearch(){
+  const q = document.getElementById("q"), list = document.getElementById("results");
+  let sel = 0, hits = [];
+  const draw = () => {
+    const s = q.value.trim().toLowerCase();
+    if (!s) { list.innerHTML = ""; hits = []; return; }
+    const score = c => c.t.toLowerCase() === s ? 0 : c.t.toLowerCase().startsWith(s) ? 1 : c.n.toLowerCase().startsWith(s) ? 2 : c.n.toLowerCase().includes(s) ? 3 : 9;
+    hits = state.index.map(c => [score(c), c]).filter(x => x[0] < 9).sort((a,b) => a[0]-b[0] || a[1].t.localeCompare(b[1].t)).slice(0, 12).map(x => x[1]);
+    sel = Math.min(sel, Math.max(hits.length-1, 0));
+    list.innerHTML = hits.length ? hits.map((c,i) => `<li><a role="option" href="#/${esc(c.t)}" aria-selected="${i===sel}"><b>${esc(c.t)}</b>${esc(c.n)}<span class="dim">${esc(c.s)}</span></a></li>`).join("") : '<li><a aria-disabled="true"><span class="dim">No S&amp;P 500 company matches.</span></a></li>';
+  };
+  q.addEventListener("input", () => { sel = 0; draw(); });
+  q.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown") { sel = Math.min(sel+1, hits.length-1); draw(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { sel = Math.max(sel-1, 0); draw(); e.preventDefault(); }
+    else if (e.key === "Enter" && hits[sel]) { location.hash = "#/" + hits[sel].t; }
+  });
+}
+
+function showHome(){
+  document.title = "Equity Research Lookup | S&P 500 fundamentals from SEC filings";
+  const s = state.summary;
+  const pctS = v => (v*100).toFixed(0) + "%";
+  const rows = state.metrics.map(m => { const c = s.metrics[m.key]; return `<tr><th>${esc(m.label)}</th><td>${c.count} of ${s.companies}</td><td>${pctS(c.share)}<span class="meter" aria-hidden="true"><i style="width:${(c.share*100).toFixed(1)}%"></i></span></td></tr>`; }).join("");
+  app.innerHTML = `<div class="top"><span class="caps">S&amp;P 500 · SEC XBRL filings</span><h1>Equity Research Lookup</h1>
+    <p class="dim">Five fiscal years and eight quarters of fundamentals for ${s.companies} companies, compared with SIC-code peers. Refreshed weekly from SEC EDGAR.</p></div>
+    <div class="panel">${searchBox(true)}</div>
+    <div class="grid">
+     <section class="panel"><h2>Data coverage, latest fiscal year</h2>
+      <p class="dim" style="margin-bottom:10px"><b style="color:var(--ink)">${s.complete} of ${s.companies} companies (${pctS(s.complete_share)})</b> report every metric. Excluding banks, lenders, brokers, insurers and REITs, where several measures do not apply: ${s.non_financial_complete} of ${s.non_financial} (${pctS(s.non_financial_complete_share)}).${s.failed_checks?` ${s.failed_checks} values across all periods failed a validation check and show as not reported.`:""}</p>
+      <div class="scroller"><table class="cov"><thead><tr><th>Metric</th><th>Companies</th><th>Share</th></tr></thead><tbody>${rows}</tbody></table></div>
+     </section>
+     <section class="panel methods"><h2>How it works</h2><ul>
+      <li>Values come from each company's SEC <a href="https://www.sec.gov/search-filings/edgar-application-programming-interfaces">companyfacts</a> file. Each value records its XBRL tag; hover a table cell to see it.</li>
+      <li>Common tag variants are mapped (for example <code>Revenues</code> and <code>RevenueFromContractWithCustomerExcludingAssessedTax</code>). Quarters that are filed only as year-to-date totals are the difference of two year-to-date values.</li>
+      <li>Ratios for quarters use the trailing four quarters. ROIC is after-tax operating income over average debt plus equity less cash.</li>
+      <li>Values must be finite and possible (no margin above 100%, no negative revenue, cash or debt). Anything else shows as <i>not reported</i>; nothing is estimated.</li>
+      <li>Peers share the 4-digit SIC code, widening to 3 and then 2 digits when fewer than three peers remain. The company is excluded from its own median.</li>
+      <li>Banks link to the <a href="${BANK_MONITOR}">Regional Bank Monitor</a> for deposit, credit and capital measures.</li>
+     </ul></section>
+    </div>`;
+  wireSearch();
+}
+
+// ---------------- company ----------------
+async function showCompany(t){
+  if (!state.index.some(c => c.t === t)) { app.innerHTML = `<div class="top"><h1>${esc(t)}</h1><p>Not in the S&amp;P 500 list. <a href="#/">Search again</a>.</p></div>`; return; }
+  app.innerHTML = '<p class="top dim">Loading ' + esc(t) + '…</p>';
+  let c;
+  try { c = state.cache[t] || (state.cache[t] = await getJSON("data/companies/" + encodeURIComponent(t) + ".json")); }
+  catch (e) { app.innerHTML = '<p class="top">Could not load ' + esc(t) + '.</p>'; return; }
+  document.title = `${c.ticker} · ${c.name} | Equity Research Lookup`;
+  const hasData = (c.annual||[]).length || (c.quarterly||[]).length;
+  const bank = c.bank ? `<div class="banner">${c.bank.covered ? `${esc(c.name)} is covered by the <a href="${BANK_MONITOR}">Regional Bank Monitor</a>, which tracks deposits, credit quality and capital from FDIC call reports.` : `For bank measures such as deposits, credit quality and capital, see the <a href="${BANK_MONITOR}">Regional Bank Monitor</a>.`} Margin, ROIC and EBITDA leverage measures do not describe banks and show as not meaningful.</div>` : "";
+  app.innerHTML = `<div class="top">
+    <span class="caps">${esc(c.sector)}${c.industry?" · "+esc(c.industry):""}</span>
+    <h1>${esc(c.name)} <span class="dim" style="font:600 20px/1 -apple-system,sans-serif">${esc(c.ticker)}</span></h1>
+    <p class="dim">SIC ${esc(c.sic)} ${esc(c.sic_description)}${c.fiscal_year_end?` · fiscal year ends ${MONTHS[+c.fiscal_year_end.slice(0,2)-1]} ${+c.fiscal_year_end.slice(2)}`:""} · <a href="${esc(c.edgar)}">EDGAR filings</a> · <a href="#/">New search</a></p>
+   </div>
+   ${bank}
+   ${hasData ? "" : '<div class="panel"><p class="empty">The SEC has no XBRL financial data for this company. Its filings may still be listed below.</p></div>'}
+   <div class="grid" style="margin-bottom:16px">
+    <section class="panel">
+      <div class="controls">
+        <div><label for="metric">Metric</label><select id="metric">${state.metrics.map(m => `<option value="${m.key}">${esc(m.label)}</option>`).join("")}</select></div>
+        <div class="toggle" role="group" aria-label="Period"><button data-f="annual">Annual</button><button data-f="quarterly">Quarterly</button></div>
+      </div>
+      <div id="chartHead"></div>
+      <div id="chart"></div>
+    </section>
+    <section class="panel note" id="note"></section>
+   </div>
+   <section class="panel"><h2 id="tblHead"></h2><div class="scroller" id="table"></div></section>
+   <section class="panel" id="peers"></section>
+   <div class="grid" style="margin-bottom:16px">
+    <section class="panel" id="credit"></section>
+    <section class="panel" id="filings"></section>
+   </div>`;
+  const sel = document.getElementById("metric");
+  sel.value = state.metric;
+  sel.addEventListener("change", () => { state.metric = sel.value; drawChart(c); });
+  document.querySelectorAll(".toggle button").forEach(b => b.addEventListener("click", () => { state.freq = b.dataset.f; drawChart(c); drawTable(c); }));
+  drawChart(c); drawTable(c); drawNote(c); drawPeers(c); drawCredit(c); drawFilings(c);
+}
+
+const rowsFor = (c, freq) => c[freq] || [];
+
+function drawChart(c){
+  document.querySelectorAll(".toggle button").forEach(b => b.setAttribute("aria-pressed", b.dataset.f === state.freq));
+  const key = state.metric, kind = kindOf(key), rows = rowsFor(c, state.freq);
+  const cells = rows.map(r => r.metrics[key] || {v:null, why:"not reported"});
+  const vals = cells.map(x => x.v).filter(v => v !== null);
+  const last = rows.length ? cells[cells.length-1] : null;
+  const ttm = state.freq === "quarterly" && ["roic","net_debt_to_ebitda","interest_coverage"].includes(key) ? " · trailing four quarters" : "";
+  document.getElementById("chartHead").innerHTML = `<span class="caps">${esc(labelOf(key))}${ttm}</span>
+    <p style="font-size:28px;font-weight:650;letter-spacing:-.6px;margin:4px 0 2px">${last && last.v !== null ? esc(fmt(last.v, kind)) : '<span class="dim" style="font-size:16px;font-style:italic">' + esc(last ? last.why : "not reported") + '</span>'}</p>
+    <p class="dim" style="margin-bottom:8px">${rows.length ? esc(periodLabel(rows[rows.length-1], state.freq)) : "No periods"}${last && last.src ? " · " + esc(last.src) : ""}</p>`;
+  const el = document.getElementById("chart");
+  if (!rows.length) { el.innerHTML = '<p class="empty">No periods reported.</p>'; return; }
+  const W = 640, H = 220, L = 58, R = 8, T = 10, B = 26;
+  let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+  if (lo === hi) hi = lo + 1;
+  const ticks = niceTicks(lo, hi, 4); lo = Math.min(lo, ticks[0]); hi = Math.max(hi, ticks[ticks.length-1]);
+  const y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const step = (W - L - R) / rows.length, bw = Math.min(46, step * 0.56);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(labelOf(key))} by period"><g class="grid">`;
+  ticks.forEach(t => { svg += `<line x1="${L}" x2="${W-R}" y1="${y(t)}" y2="${y(t)}"/><text x="${L-6}" y="${y(t)+4}" text-anchor="end">${esc(fmt(t, kind))}</text>`; });
+  svg += `</g><line class="zero" x1="${L}" x2="${W-R}" y1="${y(0)}" y2="${y(0)}"/>`;
+  rows.forEach((r, i) => {
+    const cx = L + step * i + step / 2, v = cells[i].v;
+    if (v !== null) {
+      const y0 = y(0), y1 = y(v), top = Math.min(y0, y1), h = Math.max(Math.abs(y1 - y0), 1);
+      const rr = Math.min(4, h/2, bw/2);
+      // rounded data end, square at the baseline
+      const d = v >= 0
+        ? `M${cx-bw/2},${y0}V${top+rr}Q${cx-bw/2},${top} ${cx-bw/2+rr},${top}H${cx+bw/2-rr}Q${cx+bw/2},${top} ${cx+bw/2},${top+rr}V${y0}Z`
+        : `M${cx-bw/2},${y0}V${top+h-rr}Q${cx-bw/2},${top+h} ${cx-bw/2+rr},${top+h}H${cx+bw/2-rr}Q${cx+bw/2},${top+h} ${cx+bw/2},${top+h-rr}V${y0}Z`;
+      svg += `<path class="bar" data-i="${i}" d="${d}" fill="${v < 0 ? "var(--bar-neg)" : "var(--bar)"}"/>`;
+    } else {
+      svg += `<text class="nr" x="${cx}" y="${y(0) - 6}" text-anchor="middle">n/r</text>`;
+    }
+    svg += `<text x="${cx}" y="${H-8}" text-anchor="middle">${esc(shortLabel(r, state.freq))}</text>`;
+    svg += `<rect class="hit" data-i="${i}" x="${cx-step/2}" y="${T}" width="${step}" height="${H-T-B}"/>`;
+  });
+  el.innerHTML = svg + "</svg>";
+  el.querySelectorAll(".hit").forEach(h => {
+    const i = +h.dataset.i, cell = cells[i];
+    const show = e => {
+      el.querySelectorAll(".bar").forEach(b => b.classList.toggle("hl", b.dataset.i == i));
+      showTip(e, `<b>${esc(periodLabel(rows[i], state.freq))}</b><br>${cell.v !== null ? esc(fmt(cell.v, kind)) : "<i>" + esc(cell.why) + "</i>"}${cell.src ? `<br><span style="opacity:.8">${esc(cell.src)}</span>` : ""}`);
+    };
+    h.addEventListener("mousemove", show);
+    h.addEventListener("mouseleave", () => { hideTip(); el.querySelectorAll(".bar").forEach(b => b.classList.remove("hl")); });
+  });
+}
+function niceTicks(lo, hi, n){
+  const span = hi - lo, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag;
+  const out = [], top = Math.ceil(hi/step)*step; for (let t = Math.floor(lo/step)*step; t <= top + step*0.001; t += step) out.push(+t.toPrecision(12));
+  return out;
+}
+function showTip(e, html){
+  tip.innerHTML = html; tip.hidden = false;
+  const pad = 14, w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = e.pageX + pad, yy = e.pageY - h - pad;
+  if (x + w > window.scrollX + document.documentElement.clientWidth - 8) x = e.pageX - w - pad;
+  if (yy < window.scrollY + 4) yy = e.pageY + pad;
+  tip.style.left = x + "px"; tip.style.top = yy + "px";
+}
+function hideTip(){ tip.hidden = true; }
+
+function cellHTML(cell, kind){
+  if (!cell || cell.v === null || cell.v === undefined) return `<td class="nr" title="${esc((cell && cell.src) ? cell.why + " · " + cell.src : (cell ? cell.why : "not reported"))}">${esc(cell && cell.why && cell.why.startsWith("not meaningful") ? "n/m" : cell && cell.why && cell.why.startsWith("failed") ? "failed check" : "not reported")}</td>`;
+  return `<td title="${esc(cell.src || "")}">${esc(fmt(cell.v, kind))}</td>`;
+}
+
+function drawTable(c){
+  const rows = rowsFor(c, state.freq);
+  document.getElementById("tblHead").textContent = state.freq === "annual" ? "Five fiscal years" : "Eight quarters";
+  const el = document.getElementById("table");
+  if (!rows.length) { el.innerHTML = '<p class="empty">No periods reported.</p>'; return; }
+  let h = `<table><thead><tr><th>Metric</th>${rows.map(r => `<th>${esc(periodLabel(r, state.freq))}</th>`).join("")}</tr></thead><tbody>`;
+  state.metrics.forEach(m => { h += `<tr><th>${esc(m.label)}${state.freq==="quarterly" && ["roic","net_debt_to_ebitda","interest_coverage"].includes(m.key) ? ' <small>TTM</small>' : ""}</th>${rows.map(r => cellHTML(r.metrics[m.key], m.kind)).join("")}</tr>`; });
+  el.innerHTML = h + `</tbody></table><p class="dim" style="margin-top:8px">Hover a value for its XBRL tag or formula. n/m: not meaningful for this kind of company.</p>`;
+}
+
+function drawNote(c){
+  const el = document.getElementById("note"), n = c.note;
+  if (!n) { el.innerHTML = '<span class="caps">Research note</span><p style="margin-top:10px;color:#e0edf0">Two fiscal years of comparable data are needed for a note, and the filings do not provide them.</p>'; return; }
+  const yr = c.annual[c.annual.length-1];
+  el.innerHTML = `<span class="caps">Research note · ${esc(periodLabel(yr, "annual"))}</span><h3>${esc(c.name)}</h3>
+   <dl><dt>What changed</dt><dd>${esc(n.changed)}</dd><dt>What explains it</dt><dd>${esc(n.explains)}</dd><dt>Why it matters</dt><dd>${esc(n.matters)}</dd></dl>
+   <p class="q"><span class="caps" style="margin-bottom:3px">One question</span>${esc(n.question)}</p>`;
+}
+
+function drawPeers(c){
+  const el = document.getElementById("peers"), p = c.peers || {rows: [], tickers: []};
+  const yr = (c.annual||[])[(c.annual||[]).length-1];
+  const lvl = p.sic_code ? `SIC ${esc(p.sic_code)}${p.sic_level < 4 ? ` (${p.sic_level}-digit group, widened because fewer than three companies share SIC ${esc(c.sic)})` : ""}` : "no SIC code";
+  let h = `<h2>Peers: ${lvl}</h2><p class="dim" style="margin-bottom:10px">Latest fiscal year for each company${yr ? `; ${esc(c.ticker)} is ${esc(periodLabel(yr, "annual"))}` : ""}. Medians exclude ${esc(c.ticker)}. Rank 1 is the highest value.</p>`;
+  if (!p.tickers.length) { el.innerHTML = h + '<p class="empty">No other S&amp;P 500 company shares this SIC group.</p>'; return; }
+  h += `<div class="scroller"><table><thead><tr><th>Metric</th><th>${esc(c.ticker)}</th><th>Peer median</th><th>Rank</th><th>Peers reporting</th></tr></thead><tbody>`;
+  p.rows.forEach(r => {
+    const kind = kindOf(r.metric);
+    const own = yr ? yr.metrics[r.metric] : null;
+    h += `<tr><th>${esc(labelOf(r.metric))}</th>${cellHTML(own, kind)}<td>${r.median === null ? '<span class="dim"><i>not reported</i></span>' : esc(fmt(r.median, kind))}</td><td>${r.rank ? `${r.rank} of ${r.of}` : "–"}</td><td>${r.peer_count} of ${p.tickers.length}</td></tr>`;
+  });
+  h += `</tbody></table></div><p class="peers-list">Peer group: ${p.tickers.map(x => `<a href="#/${esc(x.ticker)}">${esc(x.ticker)}</a> ${esc(x.name)}`).join(" · ")}</p>`;
+  el.innerHTML = h;
+}
+
+function drawCredit(c){
+  const el = document.getElementById("credit");
+  const a = (c.annual||[])[(c.annual||[]).length-1], q = (c.quarterly||[])[(c.quarterly||[]).length-1];
+  const latest = q || a;
+  const kpi = (label, cell, kind, when) => {
+    const ok = cell && cell.v !== null && cell.v !== undefined;
+    return `<div class="kpi ${ok?"":"nr"}" title="${esc(cell && (cell.src || cell.why) || "")}"><span class="caps">${esc(label)}</span><b>${ok ? esc(fmt(cell.v, kind)) : esc(cell && cell.why && cell.why.startsWith("not meaningful") ? "not meaningful" : "not reported")}</b><small>${esc(when)}</small></div>`;
+  };
+  if (!latest) { el.innerHTML = '<h2>Credit</h2><p class="empty">Not reported.</p>'; return; }
+  const when = periodLabel(latest, q ? "quarterly" : "annual"), basis = q ? "trailing four quarters to " + mon(q.end) : when;
+  let h = `<h2>Credit</h2><div class="kpis">
+    ${kpi("Total debt", latest.metrics.total_debt, "usd", when)}
+    ${kpi("Cash", latest.metrics.cash, "usd", when)}
+    ${kpi("Net debt", latest.metrics.net_debt, "usd", when)}
+    ${kpi("Net debt / EBITDA", latest.metrics.net_debt_to_ebitda, "x", basis)}
+    ${kpi("Interest coverage", latest.metrics.interest_coverage, "x", basis)}
+  </div><h3 style="margin:6px 0 8px">Debt maturities${c.maturities_as_of ? ` <small>as reported at ${esc(mon(c.maturities_as_of))} fiscal year end</small>` : ""}</h3>`;
+  const m = c.maturities || [];
+  if (!m.length) h += '<p class="empty">Not reported in XBRL.</p>';
+  else {
+    const max = Math.max(...m.map(x => x.v), 1);
+    h += '<div class="mat">' + m.map(x => `<span>${esc(x.label)}</span><div class="track" title="${esc(x.src)}"><div class="fill" style="width:${(x.v/max*100).toFixed(1)}%"></div></div><b>${esc(money(x.v))}</b>`).join("") + "</div>";
+  }
+  el.innerHTML = h;
+}
+
+function drawFilings(c){
+  const el = document.getElementById("filings"), f = c.filings || [];
+  let h = `<h2>Filings, last three years</h2><p class="dim" style="margin-bottom:8px">10-K, 10-Q and 8-K earnings releases (Item 2.02).</p>`;
+  if (!f.length) { el.innerHTML = h + '<p class="empty">None found.</p>'; return; }
+  h += '<ul class="timeline">' + f.map(x => {
+    const cls = x.form.startsWith("10-K") ? "k" : x.form.startsWith("8-K") ? "e" : "";
+    const what = x.form.startsWith("8-K") ? "Earnings release" : x.period ? "Period ended " + mon(x.period) : "";
+    return `<li><span class="dim">${esc(x.filed)}</span><span><span class="badge ${cls}">${esc(x.form)}</span></span><a href="${esc(x.url)}">${esc(what || "Open filing")}</a></li>`;
+  }).join("") + "</ul>";
+  el.innerHTML = h;
+}
+
+boot();
+</script>
+</body>
+</html>
