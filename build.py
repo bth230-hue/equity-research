@@ -29,11 +29,13 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 import analysis
+import classeps
 import facts as F
 
 ROOT = Path(__file__).resolve().parent
 UNIVERSE = ROOT / "universe.csv"
 FORMER = ROOT / "former_ciks.json"
+CLASS_EPS_CACHE = ROOT / "data" / "class_eps.json"
 GICS = json.loads((ROOT / "gics.json").read_text(encoding="utf-8"))
 OUT = ROOT / "site" / "data"
 CONSTITUENTS = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
@@ -206,6 +208,11 @@ def merge_submissions(old, new, old_cik):
     return new
 
 
+def needs_class_eps(rec):
+    rows = rec.get("annual") or []
+    return bool(rows) and rows[-1]["metrics"]["eps_diluted"].get("v") is None
+
+
 # --- company record -------------------------------------------------------------------------
 
 def company_record(entry, companyfacts, submissions):
@@ -292,6 +299,8 @@ def main(argv=None):
     former = json.loads(FORMER.read_text()) if FORMER.exists() else {}
     former = {k: v for k, v in former.items() if not k.startswith("_")}
     companies, errors = [], []
+    class_cache = classeps.load_cache(CLASS_EPS_CACHE)
+    class_eps_used = []
     for i, entry in enumerate(universe, 1):
         cik = entry["cik"]
         try:
@@ -304,7 +313,13 @@ def main(argv=None):
                 for old in former.get(entry["ticker"], []):
                     old_cf, old_sub = fetch_company(old)
                     cf, sub = merge_facts(old_cf, cf), merge_submissions(old_sub, sub, old)
-            companies.append(company_record(entry, cf, sub))
+            rec = company_record(entry, cf, sub)
+            if not args.offline and needs_class_eps(rec):
+                parsed = classeps.collect(entry["cik"], sub, get, class_cache)
+                used = classeps.fill(rec, parsed)
+                if used:
+                    class_eps_used.append(f"{entry['ticker']} ({used})")
+            companies.append(rec)
         except Exception as e:  # keep going; report at the end
             errors.append(f"{entry['ticker']}: {e}")
             companies.append(company_record(entry, None, None))
@@ -314,7 +329,11 @@ def main(argv=None):
     unmapped = sorted({u["industry"] for u in universe if u["industry"] and u["industry"] not in GICS})
     if unmapped:
         print("Add these GICS sub-industries to gics.json: " + "; ".join(unmapped))
+    if not args.offline:
+        CLASS_EPS_CACHE.parent.mkdir(exist_ok=True)
+        classeps.save_cache(class_cache, CLASS_EPS_CACHE)
     summary = finish(companies)
+    summary["class_eps"] = class_eps_used
     summary["unmapped_sub_industries"] = unmapped
     summary["built"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     summary["errors"] = errors
@@ -322,6 +341,10 @@ def main(argv=None):
         print("\n  ".join(errors[:30]))
         sys.exit(f"{len(errors)} companies failed; not writing the site data.")
     write(companies, summary, Path(args.out))
+    print(f"Complete for their industry: {summary['complete_for_industry']} of {len(companies)} "
+          f"({summary['complete_for_industry_share']:.0%})")
+    for sector, sec in summary["by_sector"].items():
+        print(f"  {sector:<24} {sec['complete']:>3} of {sec['companies']:<3} {sec['share']:.0%}")
     print(f"Wrote {len(companies)} companies. Complete data for {summary['complete']} "
           f"({summary['complete_share']:.0%}); non-financial {summary['non_financial_complete']} of "
           f"{summary['non_financial']} ({summary['non_financial_complete_share']:.0%}).")

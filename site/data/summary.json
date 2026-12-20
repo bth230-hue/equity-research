@@ -1,86 +1,181 @@
 {
  "companies": 503,
- "complete": 191,
- "complete_share": 0.3797216699801193,
+ "complete_for_industry": 306,
+ "complete_for_industry_share": 0.6083499005964215,
+ "by_sector": {
+  "Communication Services": {
+   "companies": 22,
+   "complete": 6,
+   "share": 0.2727272727272727
+  },
+  "Consumer Discretionary": {
+   "companies": 48,
+   "complete": 24,
+   "share": 0.5
+  },
+  "Consumer Staples": {
+   "companies": 33,
+   "complete": 30,
+   "share": 0.9090909090909091
+  },
+  "Energy": {
+   "companies": 21,
+   "complete": 6,
+   "share": 0.2857142857142857
+  },
+  "Financials": {
+   "companies": 77,
+   "complete": 42,
+   "share": 0.5454545454545454
+  },
+  "Health Care": {
+   "companies": 59,
+   "complete": 44,
+   "share": 0.7457627118644068
+  },
+  "Industrials": {
+   "companies": 83,
+   "complete": 52,
+   "share": 0.6265060240963856
+  },
+  "Information Technology": {
+   "companies": 76,
+   "complete": 63,
+   "share": 0.8289473684210527
+  },
+  "Materials": {
+   "companies": 24,
+   "complete": 24,
+   "share": 1.0
+  },
+  "Real Estate": {
+   "companies": 30,
+   "complete": 8,
+   "share": 0.26666666666666666
+  },
+  "Utilities": {
+   "companies": 30,
+   "complete": 7,
+   "share": 0.23333333333333334
+  }
+ },
+ "complete": 259,
+ "complete_share": 0.5149105367793241,
  "non_financial": 406,
- "non_financial_complete": 187,
- "non_financial_complete_share": 0.4605911330049261,
+ "non_financial_complete": 253,
+ "non_financial_complete_share": 0.6231527093596059,
  "with_annual_data": 501,
- "failed_checks": 62,
+ "failed_checks": 40,
  "metrics": {
   "revenue": {
    "label": "Revenue",
    "count": 499,
-   "share": 0.9920477137176938
+   "share": 0.9920477137176938,
+   "applies": 501,
+   "share_where_applies": 0.9960079840319361
   },
   "gross_margin": {
    "label": "Gross margin",
    "count": 311,
-   "share": 0.6182902584493042
+   "share": 0.6182902584493042,
+   "applies": 432,
+   "share_where_applies": 0.7199074074074074
   },
   "operating_margin": {
    "label": "Operating margin",
-   "count": 373,
-   "share": 0.7415506958250497
+   "count": 443,
+   "share": 0.8807157057654076,
+   "applies": 461,
+   "share_where_applies": 0.9609544468546638
   },
   "net_income": {
    "label": "Net income",
    "count": 501,
-   "share": 0.9960238568588469
+   "share": 0.9960238568588469,
+   "applies": 501,
+   "share_where_applies": 1.0
   },
   "eps_diluted": {
    "label": "Diluted EPS",
-   "count": 483,
-   "share": 0.9602385685884692
+   "count": 498,
+   "share": 0.9900596421471173,
+   "applies": 501,
+   "share_where_applies": 0.9940119760479041
   },
   "ocf": {
    "label": "Operating cash flow",
    "count": 501,
-   "share": 0.9960238568588469
+   "share": 0.9960238568588469,
+   "applies": 501,
+   "share_where_applies": 1.0
   },
   "capex": {
    "label": "Capital expenditures",
    "count": 458,
-   "share": 0.9105367793240556
+   "share": 0.9105367793240556,
+   "applies": 501,
+   "share_where_applies": 0.9141716566866267
   },
   "fcf": {
    "label": "Free cash flow",
    "count": 458,
-   "share": 0.9105367793240556
+   "share": 0.9105367793240556,
+   "applies": 501,
+   "share_where_applies": 0.9141716566866267
   },
   "total_debt": {
    "label": "Total debt",
-   "count": 461,
-   "share": 0.9165009940357853
+   "count": 471,
+   "share": 0.9363817097415507,
+   "applies": 501,
+   "share_where_applies": 0.9401197604790419
   },
   "cash": {
    "label": "Cash and equivalents",
    "count": 501,
-   "share": 0.9960238568588469
+   "share": 0.9960238568588469,
+   "applies": 501,
+   "share_where_applies": 1.0
   },
   "interest_expense": {
    "label": "Interest expense",
-   "count": 417,
-   "share": 0.8290258449304175
+   "count": 457,
+   "share": 0.9085487077534792,
+   "applies": 501,
+   "share_where_applies": 0.9121756487025948
   },
   "roic": {
    "label": "ROIC",
-   "count": 403,
-   "share": 0.8011928429423459
+   "count": 415,
+   "share": 0.8250497017892644,
+   "applies": 454,
+   "share_where_applies": 0.9140969162995595
   },
   "net_debt_to_ebitda": {
    "label": "Net debt / EBITDA",
-   "count": 397,
-   "share": 0.7892644135188867
+   "count": 408,
+   "share": 0.8111332007952287,
+   "applies": 453,
+   "share_where_applies": 0.9006622516556292
   },
   "interest_coverage": {
    "label": "Interest coverage",
-   "count": 374,
-   "share": 0.7435387673956262
+   "count": 414,
+   "share": 0.8230616302186878,
+   "applies": 460,
+   "share_where_applies": 0.9
   }
  },
+ "class_eps": [
+  "BKR (Class A)",
+  "STZ (Class A)",
+  "ERIE (Class A)",
+  "HSY (Common Stock)",
+  "KKR (Common Stock)",
+  "V (Class A)"
+ ],
  "unmapped_sub_industries": [],
- "built": "2026-12-20T23:10:46Z",
+ "built": "2026-12-20T23:37:06Z",
  "errors": [],
  "metric_list": [
   {

@@ -17,6 +17,8 @@ on:
       - build.py
       - facts.py
       - analysis.py
+      - classeps.py
+      - gics.json
       - tests/**
       - .github/workflows/refresh.yml
 concurrency:
@@ -46,7 +48,7 @@ jobs:
       - name: Save the rebuilt data
         if: github.event_name != 'push'
         run: |
-          git add -A -- site/data universe.csv
+          git add -A -- site/data universe.csv data
           if git diff --cached --quiet; then
             echo "No changes in the data."
           else

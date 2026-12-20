@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 import analysis  # noqa: E402
 import build  # noqa: E402
+import classeps  # noqa: E402
 import facts as F  # noqa: E402
 
 YEARS = [2021, 2022, 2023, 2024, 2025]
@@ -200,8 +201,51 @@ class Validation(unittest.TestCase):
         b = standard()
         b.tags.pop("OperatingIncomeLoss")
         m = latest_metrics(b.json())
-        self.assertIsNone(m["operating_margin"]["v"])
+        self.assertAlmostEqual(m["operating_margin"]["v"], (33 + 2) / 150)
+        self.assertEqual(m["operating_margin"]["label"], "EBIT margin")
         self.assertIn("EBIT (pretax income + interest expense)", m["interest_coverage"]["src"])
+
+    def test_interest_variants(self):
+        b = standard()
+        b.tags.pop("InterestExpense")
+        b.annual("InterestExpense", [-2e9] * 5)            # wrong sign: skipped
+        b.annual("InterestExpenseNonoperating", [3e9] * 5)
+        m = latest_metrics(b.json())
+        self.assertEqual((m["interest_expense"]["v"], m["interest_expense"]["src"]), (3e9, "us-gaap:InterestExpenseNonoperating"))
+        b.tags.pop("InterestExpenseNonoperating")
+        b.annual("InterestIncomeExpenseNonoperatingNet", [-1.5e9] * 5)
+        m = latest_metrics(b.json())
+        self.assertEqual(m["interest_expense"]["v"], 1.5e9)
+        self.assertIn("net interest expense", m["interest_expense"]["src"])
+        b.tags["InterestIncomeExpenseNonoperatingNet"]["units"]["USD"] = []
+        b.annual("InterestIncomeExpenseNonoperatingNet", [0.5e9] * 5)
+        b.annual("InterestPaidNet", [1e9] * 5)
+        b.tags.pop("InterestExpense")
+        self.assertIn("net interest income", latest_metrics(b.json())["interest_expense"]["why"])
+
+    def test_debt_variants_without_double_counting(self):
+        def debt(**tags):
+            b = Builder().annual("Revenues", [1e9] * 5)
+            for tag, v in tags.items():
+                b.instant(tag, [v] * 5)
+            return latest_metrics(b.json())["total_debt"]
+        d = debt(LongTermDebtNoncurrent=40, DebtCurrent=10, ShortTermBorrowings=7)
+        self.assertEqual(d["v"], 50)   # DebtCurrent already holds the short-term borrowings
+        d = debt(LongTermDebtNoncurrent=40, LongTermDebtCurrent=5, CommercialPaper=7)
+        self.assertEqual(d["v"], 52)
+        d = debt(ConvertibleDebtNoncurrent=17, ConvertibleDebtCurrent=3)
+        self.assertEqual(d["v"], 20)
+        d = debt(SeniorNotes=160, UnsecuredDebt=4, SecuredDebt=9, LineOfCredit=9)
+        self.assertEqual(d["v"], 182)
+        d = debt(SeniorNotes=50, UnsecuredDebt=60, SecuredDebt=8)
+        self.assertEqual(d["v"], 68)   # unsecured debt already contains the senior notes
+        d = debt(FinanceLeaseLiability=9)
+        self.assertIsNone(d["v"])
+        self.assertIn("only finance lease liabilities", d["why"])
+        b = standard()
+        b.tags["InterestExpense"]["units"]["USD"] = [e for e in b.tags["InterestExpense"]["units"]["USD"] if e["end"] < "2024"]
+        self.assertIn("stopped tagging interest expense separately after Dec 2023", latest_metrics(b.json())["interest_expense"]["why"])
+        self.assertIn("may carry no debt", debt()["why"])
 
     def test_banks(self):
         b = Builder()
@@ -224,6 +268,38 @@ class Validation(unittest.TestCase):
 def company(ticker, sic, om, sub="", ind=""):
     return {"ticker": ticker, "name": ticker, "sic": sic, "industry": sub, "gics_industry": ind,
             "annual": [{"end": "2025-12-31", "metrics": {k: {"v": (om if k == "operating_margin" else None)} for k in F.METRIC_KEYS}}]}
+
+
+INSTANCE = b"""<xbrl xmlns="http://www.xbrl.org/2003/instance" xmlns:xbrldi="http://xbrl.org/2006/xbrldi"
+ xmlns:us-gaap="http://fasb.org/us-gaap/2024" xmlns:dei="http://xbrl.sec.gov/dei/2024">
+ <context id="a"><entity><identifier>1</identifier><segment><xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">us-gaap:CommonClassAMember</xbrldi:explicitMember></segment></entity><period><startDate>2025-01-01</startDate><endDate>2025-12-31</endDate></period></context>
+ <context id="b"><entity><identifier>1</identifier><segment><xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">us-gaap:CommonClassBMember</xbrldi:explicitMember></segment></entity><period><startDate>2025-01-01</startDate><endDate>2025-12-31</endDate></period></context>
+ <context id="sa"><entity><identifier>1</identifier><segment><xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">us-gaap:CommonClassAMember</xbrldi:explicitMember></segment></entity><period><instant>2026-02-01</instant></period></context>
+ <context id="sb"><entity><identifier>1</identifier><segment><xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">us-gaap:CommonClassBMember</xbrldi:explicitMember></segment></entity><period><instant>2026-02-01</instant></period></context>
+ <us-gaap:EarningsPerShareDiluted contextRef="a" unitRef="u" decimals="2">4.10</us-gaap:EarningsPerShareDiluted>
+ <us-gaap:EarningsPerShareDiluted contextRef="b" unitRef="u" decimals="2">41.00</us-gaap:EarningsPerShareDiluted>
+ <dei:EntityCommonStockSharesOutstanding contextRef="sa" unitRef="s" decimals="0">900</dei:EntityCommonStockSharesOutstanding>
+ <dei:EntityCommonStockSharesOutstanding contextRef="sb" unitRef="s" decimals="0">90</dei:EntityCommonStockSharesOutstanding>
+</xbrl>"""
+
+
+class ClassEPS(unittest.TestCase):
+    def test_largest_class_fills_missing_eps(self):
+        parsed = classeps.parse_instance(INSTANCE)
+        self.assertEqual(parsed["shares"], {"CommonClassAMember": 900, "CommonClassBMember": 90})
+        b = standard()
+        b.tags.pop("EarningsPerShareDiluted")
+        c = F.extract(b.json())
+        used = classeps.fill(c, [{"accession": "0001-26-1", **parsed}])
+        self.assertEqual(used, "Class A")
+        cell = c["annual"][-1]["metrics"]["eps_diluted"]
+        self.assertEqual((cell["v"], cell["label"]), (4.10, "Class A"))
+        self.assertIn("most shares outstanding", cell["src"])
+        self.assertIsNone(c["annual"][-2]["metrics"]["eps_diluted"]["v"])
+
+    def test_labels(self):
+        self.assertEqual(classeps.class_label("CommonClassB1Member"), "Class B1")
+        self.assertEqual(classeps.class_label("CommonStockMember"), "Common Stock")
 
 
 class Peers(unittest.TestCase):
@@ -275,6 +351,20 @@ class Notes(unittest.TestCase):
             self.assertEqual(n["question"].count("?"), 1)
             nums = NUM.findall(" ".join(n.values()))
             self.assertEqual(len(nums), len(set(nums)), nums)
+
+    def test_small_gaps_read_as_in_line(self):
+        c = {"ticker": "T", "name": "T", "sic": "3571", **F.extract(standard().json(), "3571")}
+        om = c["annual"][-1]["metrics"]["operating_margin"]["v"]
+        nd = c["annual"][-1]["metrics"]["net_debt_to_ebitda"]["v"]
+        rows = [{"metric": "operating_margin", "value": om, "median": om - 0.009, "rank": 2, "of": 5, "peer_count": 4},
+                {"metric": "net_debt_to_ebitda", "value": nd, "median": nd + 0.24, "rank": 3, "of": 5, "peer_count": 4}]
+        n = analysis.research_note(c, rows, {"basis": "sic4", "name": "SIC 3571"})
+        self.assertIn("in line with their median", n["matters"])
+        self.assertIn("in line with the peer median", n["matters"])
+        rows[0]["median"], rows[1]["median"] = om - 0.02, nd + 0.5
+        n = analysis.research_note(c, rows, {"basis": "sic4", "name": "SIC 3571"})
+        self.assertIn("above their median", n["matters"])
+        self.assertIn("less leverage", n["matters"])
 
     def test_needs_two_years(self):
         b = Builder()

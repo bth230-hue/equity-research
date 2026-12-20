@@ -69,6 +69,7 @@ th:first-child,td:first-child{text-align:left}
 thead th{background:#f4f8f9;color:var(--muted);font-size:12px;font-weight:600;border-top:0}
 tbody th{font-weight:600}
 td.nr{color:var(--muted);font-size:12px;font-style:italic}
+small.tag{font-size:10px;font-weight:700;color:var(--gold);letter-spacing:.4px}
 td[title]{cursor:help}
 .peers-list{font-size:13px;color:var(--muted);margin-top:10px;white-space:normal}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px}
@@ -182,14 +183,18 @@ function showHome(){
   document.title = "Equity Research Lookup | S&P 500 fundamentals from SEC filings";
   const s = state.summary;
   const pctS = v => (v*100).toFixed(0) + "%";
-  const rows = state.metrics.map(m => { const c = s.metrics[m.key]; return `<tr><th>${esc(m.label)}</th><td>${c.count} of ${s.companies}</td><td>${pctS(c.share)}<span class="meter" aria-hidden="true"><i style="width:${(c.share*100).toFixed(1)}%"></i></span></td></tr>`; }).join("");
+  const rows = state.metrics.map(m => { const c = s.metrics[m.key]; return `<tr><th>${esc(m.label)}</th><td>${c.count} of ${c.applies}</td><td>${pctS(c.share_where_applies)}<span class="meter" aria-hidden="true"><i style="width:${(c.share_where_applies*100).toFixed(1)}%"></i></span></td></tr>`; }).join("");
+  const sectors = Object.entries(s.by_sector).map(([name, x]) => `<tr><th>${esc(name)}</th><td>${x.complete} of ${x.companies}</td><td>${pctS(x.share)}<span class="meter" aria-hidden="true"><i style="width:${(x.share*100).toFixed(1)}%"></i></span></td></tr>`).join("");
   app.innerHTML = `<div class="top"><span class="caps">S&amp;P 500 · SEC XBRL filings</span><h1>Equity Research Lookup</h1>
-    <p class="dim">Five fiscal years and eight quarters of fundamentals for ${s.companies} companies, compared with SIC-code peers. Refreshed weekly from SEC EDGAR.</p></div>
+    <p class="dim">Five fiscal years and eight quarters of fundamentals for ${s.companies} companies, compared with industry peers. Refreshed weekly from SEC EDGAR.</p></div>
     <div class="panel">${searchBox(true)}</div>
     <div class="grid">
      <section class="panel"><h2>Data coverage, latest fiscal year</h2>
-      <p class="dim" style="margin-bottom:10px"><b style="color:var(--ink)">${s.complete} of ${s.companies} companies (${pctS(s.complete_share)})</b> report every metric. Excluding banks, lenders, brokers, insurers and REITs, where several measures do not apply: ${s.non_financial_complete} of ${s.non_financial} (${pctS(s.non_financial_complete_share)}).${s.failed_checks?` ${s.failed_checks} values across all periods failed a validation check and show as not reported.`:""}</p>
-      <div class="scroller"><table class="cov"><thead><tr><th>Metric</th><th>Companies</th><th>Share</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="dim" style="margin-bottom:10px"><b style="color:var(--ink)">${s.complete_for_industry} of ${s.companies} companies (${pctS(s.complete_for_industry_share)}) are complete for their industry</b>: they report every metric that applies to them. Measures marked not meaningful, such as margins and EBITDA leverage for banks, do not count as missing.${s.failed_checks?` ${s.failed_checks} values across all periods failed a validation check and show as not reported.`:""}</p>
+      <div class="scroller"><table class="cov"><thead><tr><th>Sector</th><th>Complete</th><th>Share</th></tr></thead><tbody>${sectors}</tbody></table></div>
+      <h3 style="margin:18px 0 8px">By metric, where it applies</h3>
+      <div class="scroller"><table class="cov"><thead><tr><th>Metric</th><th>Reported</th><th>Share</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="dim" style="margin-top:8px">Operating margin counts an EBIT margin for companies without an operating income line.</p>
      </section>
      <section class="panel methods"><h2>How it works</h2><ul>
       <li>Values come from each company's SEC <a href="https://www.sec.gov/search-filings/edgar-application-programming-interfaces">companyfacts</a> file. Each value records its XBRL tag; hover a table cell to see it.</li>
@@ -259,7 +264,8 @@ function drawChart(c){
   const vals = cells.map(x => x.v).filter(v => v !== null);
   const last = rows.length ? cells[cells.length-1] : null;
   const ttm = state.freq === "quarterly" && ["roic","net_debt_to_ebitda","interest_coverage"].includes(key) ? " · trailing four quarters" : "";
-  document.getElementById("chartHead").innerHTML = `<span class="caps">${esc(labelOf(key))}${ttm}</span>
+  const shownLabel = last && last.label ? last.label : labelOf(key);
+  document.getElementById("chartHead").innerHTML = `<span class="caps">${esc(shownLabel)}${ttm}</span>
     <p style="font-size:28px;font-weight:650;letter-spacing:-.6px;margin:4px 0 2px">${last && last.v !== null ? esc(fmt(last.v, kind)) : '<span class="dim" style="font-size:16px;font-style:italic">' + esc(last ? last.why : "not reported") + '</span>'}</p>
     <p class="dim" style="margin-bottom:8px">${rows.length ? esc(periodLabel(rows[rows.length-1], state.freq)) : "No periods"}${last && last.src ? " · " + esc(last.src) : ""}</p>`;
   const el = document.getElementById("chart");
@@ -294,7 +300,7 @@ function drawChart(c){
     const i = +h.dataset.i, cell = cells[i];
     const show = e => {
       el.querySelectorAll(".bar").forEach(b => b.classList.toggle("hl", b.dataset.i == i));
-      showTip(e, `<b>${esc(periodLabel(rows[i], state.freq))}</b><br>${cell.v !== null ? esc(fmt(cell.v, kind)) : "<i>" + esc(cell.why) + "</i>"}${cell.src ? `<br><span style="opacity:.8">${esc(cell.src)}</span>` : ""}`);
+      showTip(e, `<b>${esc(periodLabel(rows[i], state.freq))}</b><br>${cell.label ? esc(cell.label) + ": " : ""}${cell.v !== null ? esc(fmt(cell.v, kind)) : "<i>" + esc(cell.why) + "</i>"}${cell.src ? `<br><span style="opacity:.8">${esc(cell.src)}</span>` : ""}`);
     };
     h.addEventListener("mousemove", show);
     h.addEventListener("mouseleave", () => { hideTip(); el.querySelectorAll(".bar").forEach(b => b.classList.remove("hl")); });
@@ -318,7 +324,7 @@ function hideTip(){ tip.hidden = true; }
 
 function cellHTML(cell, kind){
   if (!cell || cell.v === null || cell.v === undefined) return `<td class="nr" title="${esc((cell && cell.src) ? cell.why + " · " + cell.src : (cell ? cell.why : "not reported"))}">${esc(cell && cell.why && cell.why.startsWith("not meaningful") ? "n/m" : cell && cell.why && cell.why.startsWith("failed") ? "failed check" : "not reported")}</td>`;
-  return `<td title="${esc(cell.src || "")}">${esc(fmt(cell.v, kind))}</td>`;
+  return `<td title="${esc(cell.src || "")}">${cell.label ? `<small class="tag">${esc(({"EBIT margin": "EBIT", "continuing operations": "Cont. ops"})[cell.label] || cell.label)}</small> ` : ""}${esc(fmt(cell.v, kind))}</td>`;
 }
 
 function drawTable(c){
@@ -328,7 +334,7 @@ function drawTable(c){
   if (!rows.length) { el.innerHTML = '<p class="empty">No periods reported.</p>'; return; }
   let h = `<table><thead><tr><th>Metric</th>${rows.map(r => `<th>${esc(periodLabel(r, state.freq))}</th>`).join("")}</tr></thead><tbody>`;
   state.metrics.forEach(m => { h += `<tr><th>${esc(m.label)}${state.freq==="quarterly" && ["roic","net_debt_to_ebitda","interest_coverage"].includes(m.key) ? ' <small>TTM</small>' : ""}</th>${rows.map(r => cellHTML(r.metrics[m.key], m.kind)).join("")}</tr>`; });
-  el.innerHTML = h + `</tbody></table><p class="dim" style="margin-top:8px">Hover a value for its XBRL tag or formula. n/m: not meaningful for this kind of company.</p>`;
+  el.innerHTML = h + `</tbody></table><p class="dim" style="margin-top:8px">Hover a value for its XBRL tag or formula, or a gap for the reason. n/m: not meaningful for this kind of company. EBIT: EBIT margin, shown where the company reports no operating income line. Class A and similar: EPS of the largest share class, where EPS is reported only by class. Cont. ops: EPS from continuing operations, the only diluted EPS tagged.</p>`;
 }
 
 function drawNote(c){

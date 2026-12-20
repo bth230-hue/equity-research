@@ -35,7 +35,8 @@ TAGS = {
     "gross_profit": ["GrossProfit"],
     "operating_income": ["OperatingIncomeLoss"],
     "net_income": ["NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic", "ProfitLoss"],
-    "eps_diluted": ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted"],
+    "eps_diluted": ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted",
+                    "IncomeLossFromContinuingOperationsPerDilutedShare"],
     "ocf": [
         "NetCashProvidedByUsedInOperatingActivities",
         "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
@@ -297,9 +298,53 @@ def flows(facts, getter):
     """Income-statement and cash-flow values for one period. Returns name -> (value, src)."""
     out = {"revenue": pick_revenue(facts, getter)}
     for name in ("cost_of_revenue", "gross_profit", "operating_income", "net_income", "ocf",
-                 "capex", "interest_expense", "d_and_a", "income_tax", "pretax_income"):
+                 "capex", "d_and_a", "income_tax", "pretax_income"):
         out[name] = pick(facts, [name], getter)
+    out["interest_expense"] = pick_interest(getter)
     return out
+
+
+NET_INTEREST_TAGS = ["InterestIncomeExpenseNonoperatingNet", "InterestIncomeExpenseNet"]
+
+
+def pick_interest(getter):
+    """Gross interest expense, skipping a tag whose value has the wrong sign. Otherwise net
+    interest expense (interest expense less interest income), when the net figure is an expense."""
+    for tag in TAGS["interest_expense"]:
+        got = getter(tag)
+        if got is not None and got[0] is not None and got[0] >= 0:
+            return got[0], tag_src(tag, got[1])
+    for tag in NET_INTEREST_TAGS:
+        got = getter(tag)
+        if got is not None and got[0] is not None and got[0] < 0:
+            return -got[0], tag_src(tag, got[1]) + " (net interest expense: interest income already deducted)"
+    return None, None
+
+
+def interest_reason(facts, end):
+    """Why interest expense is missing, from the tags the company files."""
+    has = lambda tag: facts.has(tag)
+    gross = [t for t in TAGS["interest_expense"] if has(t)]
+    if gross:
+        for t in gross:
+            facts._load(t)
+        last = max((e for t in gross for (_, e) in facts.durations[t]), default=None)
+        if last and days(last, end) > 400:
+            return f"not reported (the company stopped tagging interest expense separately after {MONTHS[int(last[5:7]) - 1]} {last[:4]})"
+        if any(v < 0 for t in gross for (_, e), v in facts.durations[t].items() if e == end):
+            return "not reported (the interest expense tag has the wrong sign for this period)"
+        return "not reported (no interest expense is tagged for this period)"
+    if any(has(t) for t in NET_INTEREST_TAGS):
+        return "not reported (only net interest income is tagged, and interest income exceeds expense)"
+    if has("InterestPaidNet") or has("InterestPaid"):
+        return "not reported (only cash interest paid is tagged, not interest expense)"
+    return "not reported (interest expense is not tagged separately)"
+
+
+def debt_reason(facts):
+    if any(facts.has(t) for t in ("FinanceLeaseLiability", "FinanceLeaseLiabilityNoncurrent")):
+        return "not reported (only finance lease liabilities are tagged; borrowings, if any, use no standard debt tag)"
+    return "not reported (no borrowings are tagged; the company may carry no debt)"
 
 
 def eps(facts, getter):
@@ -311,6 +356,7 @@ def balances(facts, end):
     get = lambda tag: (facts.instant(tag, end), None)
     out = {"cash": pick(facts, ["cash"], get), "equity": pick(facts, ["equity"], get)}
     lt, lt_src = pick(facts, ["lt_debt_total"], get)
+    includes_short = lt_src == tag_src("DebtLongtermAndShorttermCombinedAmount")
     if lt is None:
         nc, nc_src = pick(facts, ["lt_debt_noncurrent"], get)
         cur, cur_src = pick(facts, ["lt_debt_current"], get)
@@ -319,13 +365,44 @@ def balances(facts, end):
             lt_src = nc_src + (f" + {cur_src}" if cur is not None else " (no current portion reported)")
         elif cur is not None:
             lt, lt_src = cur, cur_src
-    st, st_src = pick(facts, ["st_debt"], get)
+        # DebtCurrent already includes short-term borrowings and commercial paper.
+        includes_short = includes_short or (cur is not None and cur_src == tag_src("DebtCurrent"))
+    if lt is None:
+        lt, lt_src = other_debt(get)
+    st, st_src = (None, None) if includes_short else pick(facts, ["st_debt"], get)
     if lt is None and st is None:
         out["total_debt"] = (None, None)
     else:
         parts = [s for s in (lt_src, st_src) if s]
         out["total_debt"] = ((lt or 0) + (st or 0), " + ".join(parts))
     return out
+
+
+def other_debt(get):
+    """Debt filed under instrument tags instead of a long-term debt total: convertible notes,
+    or senior notes, unsecured and secured debt, lines of credit and subordinated debt (common
+    for REITs and insurers). Senior notes count separately only when they exceed unsecured debt,
+    which otherwise already contains them."""
+    val = lambda tag: get(tag)[0]
+    conv = [(t, val(t)) for t in ("ConvertibleDebtNoncurrent", "ConvertibleDebtCurrent",
+                                  "ConvertibleNotesPayable", "ConvertibleNotesPayableCurrent")]
+    conv = [(t, v) for t, v in conv if v is not None]
+    if conv:
+        return sum(v for _, v in conv), " + ".join(tag_src(t) for t, _ in conv)
+    senior, unsecured = val("SeniorNotes"), val("UnsecuredDebt")
+    parts = []
+    if unsecured is not None:
+        parts.append(("UnsecuredDebt", unsecured))
+        if senior is not None and senior > unsecured:
+            parts.append(("SeniorNotes", senior))
+    elif senior is not None:
+        parts.append(("SeniorNotes", senior))
+    if parts:
+        for t in ("SecuredDebt", "LineOfCredit", "SubordinatedDebt"):
+            if val(t) is not None:
+                parts.append((t, val(t)))
+        return sum(v for _, v in parts), " + ".join(tag_src(t) for t, _ in parts)
+    return None, None
 
 
 def ratio(a, b):
@@ -352,12 +429,20 @@ def build_period(facts, end, fl, ep, bal, prev_bal, ttm):
     oi, oi_src = fl["operating_income"]
     m["operating_income"] = ok(oi, oi_src) if oi is not None else missing()
     m["operating_margin"] = (ok(oi / rev, f"{oi_src} / revenue") if oi is not None and rev else missing())
+    pre, pre_src = fl["pretax_income"]
+    it, it_src = fl["interest_expense"]
+    if oi is None and rev and pre is not None and it is not None:
+        # No operating income line: EBIT margin instead, labelled as such.
+        m["operating_margin"] = ok((pre + it) / rev, f"EBIT margin: (pretax income {pre_src} + interest expense {it_src}) / revenue")
+        m["operating_margin"]["label"] = "EBIT margin"
 
     for k in ("net_income", "ocf", "capex", "interest_expense", "d_and_a"):
         v, s = fl[k]
         m[k] = ok(v, s) if v is not None else missing()
     v, s = ep
     m["eps_diluted"] = ok(v, s) if v is not None else missing()
+    if s and "IncomeLossFromContinuingOperationsPerDilutedShare" in s:
+        m["eps_diluted"]["label"] = "continuing operations"
 
     ocf, capex = fl["ocf"][0], fl["capex"][0]
     m["fcf"] = (ok(ocf - capex, "operating cash flow less capital expenditures")
@@ -366,6 +451,10 @@ def build_period(facts, end, fl, ep, bal, prev_bal, ttm):
     for k in ("total_debt", "cash"):
         v, s = bal[k]
         m[k] = ok(v, s) if v is not None else missing()
+    if m["total_debt"]["v"] is None:
+        m["total_debt"] = missing(debt_reason(facts))
+    if m["interest_expense"]["v"] is None:
+        m["interest_expense"] = missing(interest_reason(facts, end))
     debt, cash = bal["total_debt"][0], bal["cash"][0]
     net_debt = debt - cash if debt is not None and cash is not None else None
     m["net_debt"] = ok(net_debt, "total debt less cash") if net_debt is not None else missing()
@@ -456,9 +545,6 @@ def validate(m):
         lo, hi = LIMITS.get(k, (None, None))
         if (lo is not None and v < lo) or (hi is not None and v > hi):
             m[k] = missing("not meaningful (denominator too small)", cell.get("src"))
-    ni, e = m["net_income"].get("v"), m["eps_diluted"].get("v")
-    if ni is not None and e is not None and ni * e < 0 and abs(ni) > 1e6 and abs(e) > 0.05:
-        m["eps_diluted"] = missing("failed check (sign differs from net income)", m["eps_diluted"].get("src"))
     return m
 
 
