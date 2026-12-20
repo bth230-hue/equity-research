@@ -79,7 +79,8 @@
    "share": 0.7435387673956262
   }
  },
- "built": "2026-12-18T21:03:05Z",
+ "unmapped_sub_industries": [],
+ "built": "2026-12-20T22:50:03Z",
  "errors": [],
  "metric_list": [
   {

@@ -221,20 +221,32 @@ class Validation(unittest.TestCase):
         self.assertEqual([m["label"] for m in out["maturities"]], ["12 months to Dec 2026", "After year 5"])
 
 
-def company(ticker, sic, om):
-    return {"ticker": ticker, "name": ticker, "sic": sic,
+def company(ticker, sic, om, sub="", ind=""):
+    return {"ticker": ticker, "name": ticker, "sic": sic, "industry": sub, "gics_industry": ind,
             "annual": [{"end": "2025-12-31", "metrics": {k: {"v": (om if k == "operating_margin" else None)} for k in F.METRIC_KEYS}}]}
 
 
 class Peers(unittest.TestCase):
-    def test_groups_exclude_self_and_widen(self):
-        cs = [company("A", "3571", .1), company("B", "3571", .2), company("C", "3571", .3), company("D", "3571", .4),
-              company("E", "3572", .5), company("F", "2834", .6)]
+    def test_sub_industry_then_industry_then_sic(self):
+        cs = [company("A", "3674", .1, "Semiconductors", "Semis"), company("B", "3674", .2, "Semiconductors", "Semis"),
+              company("C", "3674", .3, "Semiconductors", "Semis"), company("D", "3559", .4, "Semiconductors", "Semis"),
+              company("E", "3559", .5, "Semi Equipment", "Semis"),
+              company("F", "7372", .6, "App Software", "Software"), company("G", "7372", .6, "Sys Software", "Software"),
+              company("H", "7372", .6, "Sys Software", "Software"), company("I", "7372", .6, "Other", "Other"),
+              company("J", "2834", .6, "Lonely", "Lonely")]
         g = analysis.peer_groups(cs)
-        self.assertEqual(g["A"], {"level": 4, "code": "3571", "tickers": ["B", "C", "D"]})
-        self.assertEqual(g["E"]["level"], 3)
-        self.assertNotIn("E", g["E"]["tickers"])
-        self.assertEqual(g["F"]["tickers"], [])
+        self.assertEqual((g["A"]["basis"], g["A"]["name"], g["A"]["tickers"]), ("gics_sub_industry", "Semiconductors", ["B", "C", "D"]))
+        self.assertEqual((g["E"]["basis"], g["E"]["name"], g["E"]["tickers"]), ("gics_industry", "Semis", ["A", "B", "C", "D"]))
+        self.assertEqual([t["peers"] for t in g["E"]["tried"]], [0, 4])
+        self.assertEqual((g["F"]["basis"], g["F"]["name"], g["F"]["tickers"]), ("sic4", "SIC 7372", ["G", "H", "I"]))
+        self.assertEqual(g["J"]["tickers"], [])
+        for t, grp in g.items():
+            self.assertNotIn(t, grp["tickers"])
+
+    def test_largest_group_when_none_reaches_three(self):
+        cs = [company("A", "1000", .1, "X", "Y"), company("B", "1000", .2, "X", "Y"), company("C", "2000", .3, "Z", "Y")]
+        g = analysis.peer_groups(cs)
+        self.assertEqual((g["A"]["basis"], g["A"]["tickers"]), ("gics_industry", ["B", "C"]))
 
     def test_median_and_rank(self):
         cs = {c["ticker"]: c for c in [company("A", "1", .3), company("B", "1", .1), company("C", "1", .3), company("D", "1", .5)]}
@@ -253,7 +265,7 @@ class Notes(unittest.TestCase):
         others = peers or []
         everyone = {x["ticker"]: x for x in [c] + others}
         rows = analysis.peer_table(c, [o["ticker"] for o in others], everyone)
-        return analysis.research_note(c, rows, {"code": "3571"})
+        return analysis.research_note(c, rows, {"basis": "sic4", "name": "SIC 3571"})
 
     def test_four_parts_and_no_repeated_number(self):
         peer = {"ticker": "P", "name": "P", "sic": "3571", **F.extract(standard(oi=(10, 10, 10, 10, 10)).json(), "3571")}
@@ -308,8 +320,8 @@ class EndToEnd(unittest.TestCase):
             d = Path(d)
             (d / "universe.csv").write_text(
                 "Symbol,Security,GICS Sector,GICS Sub-Industry,Headquarters Location,Date added,CIK,Founded\n"
-                "AAA,Alpha,Tech,Hardware,x,2000-01-01,1,1900\nBBB,Beta,Tech,Hardware,x,2000-01-01,2,1900\n"
-                "CCC,Gamma Bank,Financials,Banks,x,2000-01-01,3,1900\n")
+                "AAA,Alpha,Tech,Semiconductors,x,2000-01-01,1,1900\nBBB,Beta,Tech,Semiconductors,x,2000-01-01,2,1900\n"
+                "CCC,Gamma Bank,Financials,Regional Banks,x,2000-01-01,3,1900\n")
             sub = lambda sic: {"sic": sic, "sicDescription": "D", "fiscalYearEnd": "1231", "filings": {"recent": {}}}
             (d / "1-facts.json").write_text(json.dumps(standard().json()))
             (d / "1-submissions.json").write_text(json.dumps(sub("3571")))
@@ -322,6 +334,8 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual([c["t"] for c in index], ["AAA", "BBB", "CCC"])
             a = json.loads((out / "companies" / "AAA.json").read_text())
             self.assertEqual(a["peers"]["tickers"], [{"ticker": "BBB", "name": "Beta"}])
+            self.assertEqual((a["peers"]["basis"], a["peers"]["name"]), ("gics_sub_industry", "Semiconductors"))
+            self.assertEqual(a["gics_industry"], "Semiconductors & Semiconductor Equipment")
             self.assertIsNotNone(a["note"])
             self.assertEqual(json.loads((out / "companies" / "CCC.json").read_text())["bank"]["url"], analysis.BANK_MONITOR)
             s = json.loads((out / "summary.json").read_text())

@@ -34,6 +34,7 @@ import facts as F
 ROOT = Path(__file__).resolve().parent
 UNIVERSE = ROOT / "universe.csv"
 FORMER = ROOT / "former_ciks.json"
+GICS = json.loads((ROOT / "gics.json").read_text(encoding="utf-8"))
 OUT = ROOT / "site" / "data"
 CONSTITUENTS = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
 COMPANYFACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK{:010d}.json"
@@ -216,6 +217,7 @@ def company_record(entry, companyfacts, submissions):
         "cik": entry["cik"],
         "sector": entry.get("sector", ""),
         "industry": entry.get("industry", ""),
+        "gics_industry": GICS.get(entry.get("industry", ""), ""),
         "sic": sic,
         "sic_description": (submissions or {}).get("sicDescription") or "",
         "fiscal_year_end": (submissions or {}).get("fiscalYearEnd") or "",
@@ -237,7 +239,7 @@ def finish(companies):
         g = groups[c["ticker"]]
         rows = analysis.peer_table(c, g["tickers"], by_ticker)
         c["peers"] = {
-            "sic_level": g["level"], "sic_code": g["code"],
+            "basis": g["basis"], "label": g["label"], "name": g["name"], "tried": g["tried"],
             "tickers": [{"ticker": t, "name": by_ticker[t]["name"]} for t in g["tickers"]],
             "rows": rows,
         }
@@ -309,7 +311,11 @@ def main(argv=None):
         if i % 50 == 0:
             print(f"{i} of {len(universe)} companies", flush=True)
 
+    unmapped = sorted({u["industry"] for u in universe if u["industry"] and u["industry"] not in GICS})
+    if unmapped:
+        print("Add these GICS sub-industries to gics.json: " + "; ".join(unmapped))
     summary = finish(companies)
+    summary["unmapped_sub_industries"] = unmapped
     summary["built"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     summary["errors"] = errors
     if len(errors) > max(10, len(universe) // 10):

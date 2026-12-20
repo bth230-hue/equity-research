@@ -196,7 +196,7 @@ function showHome(){
       <li>Common tag variants are mapped (for example <code>Revenues</code> and <code>RevenueFromContractWithCustomerExcludingAssessedTax</code>). Quarters that are filed only as year-to-date totals are the difference of two year-to-date values.</li>
       <li>Ratios for quarters use the trailing four quarters. ROIC is after-tax operating income over average debt plus equity less cash.</li>
       <li>Values must be finite and possible (no margin above 100%, no negative revenue, cash or debt). Anything else shows as <i>not reported</i>; nothing is estimated.</li>
-      <li>Peers share the 4-digit SIC code, widening to 3 and then 2 digits when fewer than three peers remain. The company is excluded from its own median.</li>
+      <li>Peers share the GICS sub-industry. When fewer than three other companies do, the group falls back to the GICS industry, then to the SIC code (4, 3, then 2 digits). Each page names the grouping used. The company is excluded from its own median.</li>
       <li>Banks link to the <a href="${BANK_MONITOR}">Regional Bank Monitor</a> for deposit, credit and capital measures.</li>
      </ul></section>
     </div>`;
@@ -343,9 +343,11 @@ function drawNote(c){
 function drawPeers(c){
   const el = document.getElementById("peers"), p = c.peers || {rows: [], tickers: []};
   const yr = (c.annual||[])[(c.annual||[]).length-1];
-  const lvl = p.sic_code ? `SIC ${esc(p.sic_code)}${p.sic_level < 4 ? ` (${p.sic_level}-digit group, widened because fewer than three companies share SIC ${esc(c.sic)})` : ""}` : "no SIC code";
-  let h = `<h2>Peers: ${lvl}</h2><p class="dim" style="margin-bottom:10px">Latest fiscal year for each company${yr ? `; ${esc(c.ticker)} is ${esc(periodLabel(yr, "annual"))}` : ""}. Medians exclude ${esc(c.ticker)}. Rank 1 is the highest value.</p>`;
-  if (!p.tickers.length) { el.innerHTML = h + '<p class="empty">No other S&amp;P 500 company shares this SIC group.</p>'; return; }
+  const tried = (p.tried || []).slice(0, -1).filter(x => x.peers < 3);
+  const why = tried.length ? ` <small>(${tried.map(x => `${esc(x.label)} ${esc(x.name)} has ${x.peers === 0 ? "no other" : "only " + x.peers} S&amp;P 500 ${x.peers === 1 ? "company" : "companies"}`).join("; ")})</small>` : "";
+  const name = p.basis ? (p.basis.startsWith("sic") ? esc(p.name) : `${esc(p.label)}: ${esc(p.name)}`) : "no grouping";
+  let h = `<h2>Peers by ${name}${why}</h2><p class="dim" style="margin-bottom:10px">Grouped by GICS sub-industry, then GICS industry, then SIC code when fewer than three peers remain. Latest fiscal year for each company${yr ? `; ${esc(c.ticker)} is ${esc(periodLabel(yr, "annual"))}` : ""}. Medians exclude ${esc(c.ticker)}. Rank 1 is the highest value.</p>`;
+  if (!p.tickers.length) { el.innerHTML = h + '<p class="empty">No other S&amp;P 500 company shares this group.</p>'; return; }
   h += `<div class="scroller"><table><thead><tr><th>Metric</th><th>${esc(c.ticker)}</th><th>Peer median</th><th>Rank</th><th>Peers reporting</th></tr></thead><tbody>`;
   p.rows.forEach(r => {
     const kind = kindOf(r.metric);

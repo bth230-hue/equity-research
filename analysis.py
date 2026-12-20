@@ -17,26 +17,44 @@ def latest(company, key):
     return rows[-1]["metrics"].get(key, {}).get("v")
 
 
-def peer_groups(companies):
-    """For each ticker, the peer tickers and the SIC level used.
+LEVELS = [
+    ("gics_sub_industry", "GICS sub-industry", lambda c: c.get("industry") or None),
+    ("gics_industry", "GICS industry", lambda c: c.get("gics_industry") or None),
+    ("sic4", "SIC code", lambda c: (c.get("sic") or "")[:4] if len(c.get("sic") or "") >= 4 else None),
+    ("sic3", "3-digit SIC group", lambda c: (c.get("sic") or "")[:3] if len(c.get("sic") or "") >= 3 else None),
+    ("sic2", "2-digit SIC group", lambda c: (c.get("sic") or "")[:2] if len(c.get("sic") or "") >= 2 else None),
+]
 
-    Peers share the company's 4-digit SIC code. When fewer than three other companies share it,
-    the group widens to the 3-digit and then the 2-digit industry group. The company itself is
-    never its own peer."""
+
+def group_name(basis, key):
+    return f"SIC {key}" if basis.startswith("sic") else key
+
+
+def peer_groups(companies):
+    """For each ticker, its peers and the grouping used.
+
+    Peers share the company's GICS sub-industry. When fewer than three other companies do, the
+    group falls back to the GICS industry, then to the SIC code (4, 3 and 2 digits). If no
+    grouping reaches three peers, the largest one is used, the earliest on a tie. The company
+    itself is never its own peer. `tried` lists each grouping looked at, with its peer count."""
     out = {}
     for c in companies:
-        sic = c.get("sic") or ""
-        group = {"level": None, "code": None, "tickers": []}
-        for digits in (4, 3, 2):
-            if len(sic) < digits:
+        tried, best = [], None
+        for basis, label, key_of in LEVELS:
+            key = key_of(c)
+            if not key:
                 continue
-            code = sic[:digits]
-            tickers = sorted(o["ticker"] for o in companies
-                             if o["ticker"] != c["ticker"] and (o.get("sic") or "")[:digits] == code)
-            group = {"level": digits, "code": code, "tickers": tickers}
+            tickers = sorted(o["ticker"] for o in companies if o["ticker"] != c["ticker"] and key_of(o) == key)
+            group = {"basis": basis, "label": label, "name": group_name(basis, key), "tickers": tickers}
+            tried.append({"label": label, "name": group["name"], "peers": len(tickers)})
+            if best is None or len(tickers) > len(best["tickers"]):
+                best = group
             if len(tickers) >= MIN_PEERS:
+                best = group
                 break
-        out[c["ticker"]] = group
+        best = best or {"basis": None, "label": None, "name": None, "tickers": []}
+        best["tried"] = tried
+        out[c["ticker"]] = best
     return out
 
 
@@ -104,6 +122,14 @@ def ordinal(n):
         return words[n]
     suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
     return f"{n}{suffix}"
+
+
+def group_label(group):
+    if not group.get("basis"):
+        return "its industry"
+    if group["basis"].startswith("sic"):
+        return group["name"]
+    return f"{group['label']} {group['name']}"
 
 
 def relation(shown, other, higher, up, down):
@@ -199,18 +225,21 @@ def research_note(company, peers_rows, group):
     # Why it matters: position against peers.
     by_metric = {r["metric"]: r for r in peers_rows}
     matters = []
-    level = f"SIC {group['code']}" if group.get("code") else "its industry"
+    level = group_label(group)
     om_row = by_metric.get("operating_margin", {})
     if om is not None and om_row.get("median") is not None:
         side = relation(pct(om), pct(om_row["median"]), om > om_row["median"], "above", "below")
         r, of = om_row["rank"], om_row["of"]
         place = ("ranks first" if r == 1 else "ranks last" if r == of else f"ranks {ordinal(r)}")
         median_text = "" if side == "in line with" else " of " + once(pct, om_row["median"])
-        matters.append(f"That margin {place} among {of} companies in its {level} peer group, "
+        matters.append(f"That margin {place} among {of} companies in its peer group ({level}), "
                        f"{side} their median{median_text}, which sets how much room the company has to absorb cost pressure.")
     nd = by_metric.get("net_debt_to_ebitda", {})
     if nd.get("value") is not None and nd.get("median") is not None:
-        if times(nd["value"]) == times(nd["median"]):
+        if abs(nd["value"]) < 0.05:
+            matters.append("Net debt is close to zero, so leverage does not constrain its choices, while the "
+                           f"peer median is {once(times, nd['median'])} EBITDA.")
+        elif times(nd["value"]) == times(nd["median"]):
             matters.append(f"Net debt stands at {once(times, nd['value'])} EBITDA, in line with the peer median, "
                            "which affects how freely it can fund buybacks, acquisitions or a downturn.")
         else:
