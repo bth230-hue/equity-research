@@ -31,11 +31,14 @@ from urllib.request import Request, urlopen
 import analysis
 import classeps
 import facts as F
+import overrides
 
 ROOT = Path(__file__).resolve().parent
 UNIVERSE = ROOT / "universe.csv"
 FORMER = ROOT / "former_ciks.json"
 CLASS_EPS_CACHE = ROOT / "data" / "class_eps.json"
+OVERRIDE_CACHE = ROOT / "data" / "override_facts.json"
+DEBT_OVERRIDES = overrides.load()
 GICS = json.loads((ROOT / "gics.json").read_text(encoding="utf-8"))
 OUT = ROOT / "site" / "data"
 CONSTITUENTS = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
@@ -215,8 +218,8 @@ def needs_class_eps(rec):
 
 # --- company record -------------------------------------------------------------------------
 
-def company_record(entry, companyfacts, submissions):
-    data = F.extract(companyfacts, (submissions or {}).get("sic")) if companyfacts else {"annual": [], "quarterly": [], "maturities": [], "maturities_as_of": None}
+def company_record(entry, companyfacts, submissions, debt_override=None):
+    data = F.extract(companyfacts, (submissions or {}).get("sic"), debt_override) if companyfacts else {"annual": [], "quarterly": [], "maturities": [], "maturities_as_of": None}
     sic = str((submissions or {}).get("sic") or "")
     rec = {
         "ticker": entry["ticker"],
@@ -241,6 +244,7 @@ def company_record(entry, companyfacts, submissions):
 def finish(companies):
     """Add peers, peer tables and notes, then return the coverage summary."""
     by_ticker = {c["ticker"]: c for c in companies}
+    not_standard = analysis.mark_gross_margin_not_standard(companies)
     groups = analysis.peer_groups(companies)
     for c in companies:
         g = groups[c["ticker"]]
@@ -251,7 +255,9 @@ def finish(companies):
             "rows": rows,
         }
         c["note"] = analysis.research_note(c, rows, g)
-    return analysis.coverage(companies)
+    summary = analysis.coverage(companies)
+    summary["gross_margin_not_standard"] = {k: round(v, 3) for k, v in sorted(not_standard.items())}
+    return summary
 
 
 def write(companies, summary, out=OUT):
@@ -300,6 +306,7 @@ def main(argv=None):
     former = {k: v for k, v in former.items() if not k.startswith("_")}
     companies, errors = [], []
     class_cache = classeps.load_cache(CLASS_EPS_CACHE)
+    override_cache = overrides.load_cache(OVERRIDE_CACHE)
     class_eps_used = []
     for i, entry in enumerate(universe, 1):
         cik = entry["cik"]
@@ -313,7 +320,14 @@ def main(argv=None):
                 for old in former.get(entry["ticker"], []):
                     old_cf, old_sub = fetch_company(old)
                     cf, sub = merge_facts(old_cf, cf), merge_submissions(old_sub, sub, old)
-            rec = company_record(entry, cf, sub)
+            debt_override = None
+            spec = DEBT_OVERRIDES.get(entry["ticker"])
+            if spec and not args.offline:
+                values = overrides.collect(entry["ticker"], entry["cik"], sub, spec, get, override_cache)
+                debt_override = overrides.debt_by_end(spec, values)
+            rec = company_record(entry, cf, sub, debt_override)
+            if spec:
+                rec["debt_override_note"] = spec["note"]
             if not args.offline and needs_class_eps(rec):
                 parsed = classeps.collect(entry["cik"], sub, get, class_cache)
                 used = classeps.fill(rec, parsed)
@@ -332,6 +346,7 @@ def main(argv=None):
     if not args.offline:
         CLASS_EPS_CACHE.parent.mkdir(exist_ok=True)
         classeps.save_cache(class_cache, CLASS_EPS_CACHE)
+        overrides.save_cache(override_cache, OVERRIDE_CACHE)
     summary = finish(companies)
     summary["class_eps"] = class_eps_used
     summary["unmapped_sub_industries"] = unmapped

@@ -323,8 +323,8 @@ function showTip(e, html){
 function hideTip(){ tip.hidden = true; }
 
 function cellHTML(cell, kind){
-  if (!cell || cell.v === null || cell.v === undefined) return `<td class="nr" title="${esc((cell && cell.src) ? cell.why + " · " + cell.src : (cell ? cell.why : "not reported"))}">${esc(cell && cell.why && cell.why.startsWith("not meaningful") ? "n/m" : cell && cell.why && cell.why.startsWith("failed") ? "failed check" : "not reported")}</td>`;
-  return `<td title="${esc(cell.src || "")}">${cell.label ? `<small class="tag">${esc(({"EBIT margin": "EBIT", "continuing operations": "Cont. ops"})[cell.label] || cell.label)}</small> ` : ""}${esc(fmt(cell.v, kind))}</td>`;
+  if (!cell || cell.v === null || cell.v === undefined) return `<td class="nr" title="${esc((cell && cell.src) ? cell.why + " · " + cell.src : (cell ? cell.why : "not reported"))}">${esc(cell && cell.why && cell.why.startsWith("not meaningful") ? "n/m" : cell && cell.why && cell.why.startsWith("not standard") ? "not standard" : cell && cell.why && cell.why.startsWith("failed") ? "failed check" : "not reported")}</td>`;
+  return `<td title="${esc(cell.src || "")}">${cell.label ? `<small class="tag">${esc(({"EBIT margin": "EBIT", "continuing operations": "Cont. ops", "cash interest paid": "Cash int."})[cell.label] || cell.label)}</small> ` : ""}${esc(fmt(cell.v, kind))}</td>`;
 }
 
 function drawTable(c){
@@ -334,7 +334,7 @@ function drawTable(c){
   if (!rows.length) { el.innerHTML = '<p class="empty">No periods reported.</p>'; return; }
   let h = `<table><thead><tr><th>Metric</th>${rows.map(r => `<th>${esc(periodLabel(r, state.freq))}</th>`).join("")}</tr></thead><tbody>`;
   state.metrics.forEach(m => { h += `<tr><th>${esc(m.label)}${state.freq==="quarterly" && ["roic","net_debt_to_ebitda","interest_coverage"].includes(m.key) ? ' <small>TTM</small>' : ""}</th>${rows.map(r => cellHTML(r.metrics[m.key], m.kind)).join("")}</tr>`; });
-  el.innerHTML = h + `</tbody></table><p class="dim" style="margin-top:8px">Hover a value for its XBRL tag or formula, or a gap for the reason. n/m: not meaningful for this kind of company. EBIT: EBIT margin, shown where the company reports no operating income line. Class A and similar: EPS of the largest share class, where EPS is reported only by class. Cont. ops: EPS from continuing operations, the only diluted EPS tagged.</p>`;
+  el.innerHTML = h + `</tbody></table><p class="dim" style="margin-top:8px">Hover a value for its XBRL tag or formula, or a gap for the reason. n/m: not meaningful for this kind of company. EBIT: EBIT margin, shown where the company reports no operating income line. Class A and similar: EPS of the largest share class, where EPS is reported only by class. Cont. ops: EPS from continuing operations, the only diluted EPS tagged. Cash int.: coverage over cash interest paid, where interest expense is not tagged. Not standard: gross margin, where under a quarter of the industry reports cost of revenue.</p>`;
 }
 
 function drawNote(c){
@@ -370,7 +370,7 @@ function drawCredit(c){
   const latest = q || a;
   const kpi = (label, cell, kind, when) => {
     const ok = cell && cell.v !== null && cell.v !== undefined;
-    return `<div class="kpi ${ok?"":"nr"}" title="${esc(cell && (cell.src || cell.why) || "")}"><span class="caps">${esc(label)}</span><b>${ok ? esc(fmt(cell.v, kind)) : esc(cell && cell.why && cell.why.startsWith("not meaningful") ? "not meaningful" : "not reported")}</b><small>${esc(when)}</small></div>`;
+    return `<div class="kpi ${ok?"":"nr"}" title="${esc(cell && (cell.src || cell.why) || "")}"><span class="caps">${esc(label)}</span><b>${ok ? esc(fmt(cell.v, kind)) : esc(cell && cell.why && cell.why.startsWith("not meaningful") ? "not meaningful" : "not reported")}</b><small>${esc(when)}${ok && cell.label ? " · " + esc(cell.label) : ""}</small></div>`;
   };
   if (!latest) { el.innerHTML = '<h2>Credit</h2><p class="empty">Not reported.</p>'; return; }
   const when = periodLabel(latest, q ? "quarterly" : "annual"), basis = q ? "trailing four quarters to " + mon(q.end) : when;
@@ -380,7 +380,7 @@ function drawCredit(c){
     ${kpi("Net debt", latest.metrics.net_debt, "usd", when)}
     ${kpi("Net debt / EBITDA", latest.metrics.net_debt_to_ebitda, "x", basis)}
     ${kpi("Interest coverage", latest.metrics.interest_coverage, "x", basis)}
-  </div><h3 style="margin:6px 0 8px">Debt maturities${c.maturities_as_of ? ` <small>as reported at ${esc(mon(c.maturities_as_of))} fiscal year end</small>` : ""}</h3>`;
+  </div>${debtParts(c, latest, when)}<h3 style="margin:6px 0 8px">Debt maturities${c.maturities_as_of ? ` <small>as reported at ${esc(mon(c.maturities_as_of))} fiscal year end</small>` : ""}</h3>`;
   const m = c.maturities || [];
   if (!m.length) h += '<p class="empty">Not reported in XBRL.</p>';
   else {
@@ -388,6 +388,14 @@ function drawCredit(c){
     h += '<div class="mat">' + m.map(x => `<span>${esc(x.label)}</span><div class="track" title="${esc(x.src)}"><div class="fill" style="width:${(x.v/max*100).toFixed(1)}%"></div></div><b>${esc(money(x.v))}</b>`).join("") + "</div>";
   }
   el.innerHTML = h;
+}
+
+function debtParts(c, row, when){
+  const parts = row.metrics.total_debt && row.metrics.total_debt.parts;
+  if (!parts) return "";
+  const fin = parts.some(p => p.finance_arm);
+  return `<h3 style="margin:6px 0 4px">Debt by source <small>${esc(when)}</small></h3><p class="dim" style="margin-bottom:6px">${esc(c.debt_override_note || "")}${fin ? " Net debt, net debt / EBITDA and ROIC leave out the finance arm's debt, which funds its loans and leases to customers." : ""}</p>
+   <div class="scroller"><table><thead><tr><th>Component and XBRL tag</th><th>Amount</th></tr></thead><tbody>${parts.map(p => `<tr><th style="white-space:normal">${esc(p.label)}${p.finance_arm ? ' <small class="tag">FINANCE ARM</small>' : ""}<br><code style="font-weight:400;font-size:11.5px;color:var(--dim, #5b6b73);overflow-wrap:anywhere">${esc(p.tag)}</code></th><td style="vertical-align:top">${esc(money(p.v))}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 function drawFilings(c){

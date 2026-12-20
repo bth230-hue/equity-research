@@ -1,17 +1,17 @@
 {
  "companies": 503,
- "complete_for_industry": 306,
- "complete_for_industry_share": 0.6083499005964215,
+ "complete_for_industry": 332,
+ "complete_for_industry_share": 0.6600397614314115,
  "by_sector": {
   "Communication Services": {
    "companies": 22,
-   "complete": 6,
-   "share": 0.2727272727272727
+   "complete": 8,
+   "share": 0.36363636363636365
   },
   "Consumer Discretionary": {
    "companies": 48,
-   "complete": 24,
-   "share": 0.5
+   "complete": 25,
+   "share": 0.5208333333333334
   },
   "Consumer Staples": {
    "companies": 33,
@@ -20,8 +20,8 @@
   },
   "Energy": {
    "companies": 21,
-   "complete": 6,
-   "share": 0.2857142857142857
+   "complete": 9,
+   "share": 0.42857142857142855
   },
   "Financials": {
    "companies": 77,
@@ -35,8 +35,8 @@
   },
   "Industrials": {
    "companies": 83,
-   "complete": 52,
-   "share": 0.6265060240963856
+   "complete": 63,
+   "share": 0.7590361445783133
   },
   "Information Technology": {
    "companies": 76,
@@ -50,20 +50,20 @@
   },
   "Real Estate": {
    "companies": 30,
-   "complete": 8,
-   "share": 0.26666666666666666
+   "complete": 15,
+   "share": 0.5
   },
   "Utilities": {
    "companies": 30,
-   "complete": 7,
-   "share": 0.23333333333333334
+   "complete": 9,
+   "share": 0.3
   }
  },
- "complete": 259,
- "complete_share": 0.5149105367793241,
+ "complete": 260,
+ "complete_share": 0.5168986083499006,
  "non_financial": 406,
- "non_financial_complete": 253,
- "non_financial_complete_share": 0.6231527093596059,
+ "non_financial_complete": 254,
+ "non_financial_complete_share": 0.625615763546798,
  "with_annual_data": 501,
  "failed_checks": 40,
  "metrics": {
@@ -78,8 +78,8 @@
    "label": "Gross margin",
    "count": 311,
    "share": 0.6182902584493042,
-   "applies": 432,
-   "share_where_applies": 0.7199074074074074
+   "applies": 402,
+   "share_where_applies": 0.7736318407960199
   },
   "operating_margin": {
    "label": "Operating margin",
@@ -125,10 +125,10 @@
   },
   "total_debt": {
    "label": "Total debt",
-   "count": 471,
-   "share": 0.9363817097415507,
+   "count": 476,
+   "share": 0.9463220675944334,
    "applies": 501,
-   "share_where_applies": 0.9401197604790419
+   "share_where_applies": 0.9500998003992016
   },
   "cash": {
    "label": "Cash and equivalents",
@@ -146,25 +146,37 @@
   },
   "roic": {
    "label": "ROIC",
-   "count": 415,
-   "share": 0.8250497017892644,
+   "count": 418,
+   "share": 0.831013916500994,
    "applies": 454,
-   "share_where_applies": 0.9140969162995595
+   "share_where_applies": 0.920704845814978
   },
   "net_debt_to_ebitda": {
    "label": "Net debt / EBITDA",
-   "count": 408,
-   "share": 0.8111332007952287,
+   "count": 411,
+   "share": 0.8170974155069582,
    "applies": 453,
-   "share_where_applies": 0.9006622516556292
+   "share_where_applies": 0.9072847682119205
   },
   "interest_coverage": {
    "label": "Interest coverage",
-   "count": 414,
-   "share": 0.8230616302186878,
+   "count": 431,
+   "share": 0.856858846918489,
    "applies": 460,
-   "share_where_applies": 0.9
+   "share_where_applies": 0.9369565217391305
   }
+ },
+ "gross_margin_not_standard": {
+  "Air Freight & Logistics": 0.0,
+  "Diversified Telecommunication Services": 0.0,
+  "Energy Equipment & Services": 0.0,
+  "Gas Utilities": 0.0,
+  "Ground Transportation": 0.143,
+  "Industrial REITs": 0.0,
+  "Passenger Airlines": 0.0,
+  "Residential REITs": 0.167,
+  "Retail REITs": 0.0,
+  "Water Utilities": 0.0
  },
  "class_eps": [
   "BKR (Class A)",
@@ -175,7 +187,7 @@
   "V (Class A)"
  ],
  "unmapped_sub_industries": [],
- "built": "2026-12-20T23:37:06Z",
+ "built": "2026-12-20T23:49:25Z",
  "errors": [],
  "metric_list": [
   {

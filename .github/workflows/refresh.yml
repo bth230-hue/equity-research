@@ -18,6 +18,8 @@ on:
       - facts.py
       - analysis.py
       - classeps.py
+      - overrides.py
+      - debt_overrides.json
       - gics.json
       - tests/**
       - .github/workflows/refresh.yml

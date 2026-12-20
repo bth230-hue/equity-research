@@ -15,6 +15,7 @@ import analysis  # noqa: E402
 import build  # noqa: E402
 import classeps  # noqa: E402
 import facts as F  # noqa: E402
+import overrides  # noqa: E402
 
 YEARS = [2021, 2022, 2023, 2024, 2025]
 
@@ -245,7 +246,7 @@ class Validation(unittest.TestCase):
         b = standard()
         b.tags["InterestExpense"]["units"]["USD"] = [e for e in b.tags["InterestExpense"]["units"]["USD"] if e["end"] < "2024"]
         self.assertIn("stopped tagging interest expense separately after Dec 2023", latest_metrics(b.json())["interest_expense"]["why"])
-        self.assertIn("may carry no debt", debt()["why"])
+        self.assertIn("no debt line found in SEC data", debt()["why"])
 
     def test_banks(self):
         b = Builder()
@@ -300,6 +301,80 @@ class ClassEPS(unittest.TestCase):
     def test_labels(self):
         self.assertEqual(classeps.class_label("CommonClassB1Member"), "Class B1")
         self.assertEqual(classeps.class_label("CommonStockMember"), "Common Stock")
+
+
+OVERRIDE_INSTANCE = b"""<xbrl xmlns="http://www.xbrl.org/2003/instance" xmlns:xbrldi="http://xbrl.org/2006/xbrldi"
+ xmlns:us-gaap="http://fasb.org/us-gaap/2024">
+ <context id="i"><entity><identifier>1</identifier><segment><xbrldi:explicitMember dimension="us-gaap:StatementBusinessSegmentsAxis">f:IndustrialMember</xbrldi:explicitMember></segment></entity><period><instant>2025-12-31</instant></period></context>
+ <context id="c"><entity><identifier>1</identifier><segment><xbrldi:explicitMember dimension="us-gaap:StatementBusinessSegmentsAxis">f:CreditMember</xbrldi:explicitMember></segment></entity><period><instant>2025-12-31</instant></period></context>
+ <context id="p"><entity><identifier>1</identifier></entity><period><instant>2025-12-31</instant></period></context>
+ <us-gaap:LongTermDebt contextRef="i" unitRef="u" decimals="-6">20000000000</us-gaap:LongTermDebt>
+ <us-gaap:LongTermDebt contextRef="c" unitRef="u" decimals="-6">100000000000</us-gaap:LongTermDebt>
+ <us-gaap:LongTermDebt contextRef="p" unitRef="u" decimals="-6">120000000000</us-gaap:LongTermDebt>
+</xbrl>"""
+
+SPEC = {"note": "test", "components": [
+    {"label": "Industrial debt", "tag": "us-gaap:LongTermDebt", "dims": {"StatementBusinessSegmentsAxis": "IndustrialMember"}},
+    {"label": "Credit arm debt", "tag": "us-gaap:LongTermDebt", "dims": {"StatementBusinessSegmentsAxis": "CreditMember"}, "finance_arm": True}]}
+
+
+class DebtOverrides(unittest.TestCase):
+    def test_parse_and_components(self):
+        values = overrides.parse(OVERRIDE_INSTANCE, {"LongTermDebt"})
+        self.assertEqual(values["LongTermDebt|"]["2025-12-31"], 120e9)
+        o = overrides.debt_by_end(SPEC, values)["2025-12-31"]
+        self.assertEqual((o["total"], o["finance"]), (120e9, 100e9))
+        self.assertIn("StatementBusinessSegmentsAxis=CreditMember", o["parts"][1]["tag"])
+        self.assertTrue(o["parts"][1]["finance_arm"])
+
+    def test_finance_arm_left_out_of_net_debt(self):
+        o = overrides.debt_by_end(SPEC, overrides.parse(OVERRIDE_INSTANCE, {"LongTermDebt"}))
+        b = standard()
+        m = F.extract(b.json(), "", o)["annual"][-1]["metrics"]
+        self.assertEqual(m["total_debt"]["v"], 120e9)
+        self.assertIn("debt_overrides.json", m["total_debt"]["src"])
+        self.assertEqual(len(m["total_debt"]["parts"]), 2)
+        self.assertAlmostEqual(m["net_debt"]["v"], 20e9 - 10e9)
+        self.assertIn("finance-arm", m["net_debt"]["src"])
+
+    def test_overrides_file_is_documented(self):
+        for ticker, spec in overrides.load().items():
+            self.assertTrue(spec.get("note"), ticker)
+            for comp in spec["components"]:
+                self.assertTrue(comp.get("label") and comp.get("tag"), ticker)
+        self.assertTrue(any(c.get("finance_arm") for c in overrides.load()["F"]["components"]))
+
+
+class Pass3(unittest.TestCase):
+    def test_gross_margin_not_standard_for_industry(self):
+        cos = []
+        for i in range(5):
+            c = F.extract(standard().json())
+            if i:
+                for row in c["annual"] + c["quarterly"]:
+                    row["metrics"]["gross_margin"] = {"v": None, "why": "not reported"}
+            c.update(ticker=f"T{i}", gics_industry="Insurance-like", sector="X")
+            cos.append(c)
+        marked = analysis.mark_gross_margin_not_standard(cos)
+        self.assertEqual(marked, {"Insurance-like": 0.2})
+        self.assertEqual(cos[1]["annual"][-1]["metrics"]["gross_margin"]["why"], analysis.NOT_STANDARD)
+        self.assertIsNotNone(cos[0]["annual"][-1]["metrics"]["gross_margin"]["v"])
+        self.assertFalse(analysis.applies(cos[1]["annual"][-1]["metrics"]["gross_margin"]))
+        # a quarter-share industry stays "not reported"
+        cos2 = [dict(c, gics_industry="Y") for c in (F.extract(standard().json()) for _ in range(4))]
+        for row in cos2[1]["annual"]:
+            row["metrics"]["gross_margin"] = {"v": None, "why": "not reported"}
+        self.assertEqual(analysis.mark_gross_margin_not_standard(cos2), {})
+
+    def test_cash_interest_paid_used_for_coverage(self):
+        b = standard()
+        b.tags.pop("InterestExpense")
+        b.annual("InterestPaidNet", [4e9] * 5)
+        m = latest_metrics(b.json())
+        self.assertIsNone(m["interest_expense"]["v"])
+        self.assertEqual(m["interest_coverage"]["label"], "cash interest paid")
+        self.assertAlmostEqual(m["interest_coverage"]["v"], 33e9 / 4e9)
+        self.assertIn("InterestPaidNet", m["interest_coverage"]["src"])
 
 
 class Peers(unittest.TestCase):

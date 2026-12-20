@@ -292,9 +292,42 @@ def complete(company):
     return all(rows[-1]["metrics"][k].get("v") is not None for k in METRIC_KEYS)
 
 
+NOT_STANDARD = "not standard for this industry"
+GROSS_MARGIN_MIN_SHARE = 0.25
+
+
 def applies(cell):
-    """A metric applies unless it is marked not meaningful for this kind of company."""
-    return not str(cell.get("why", "")).startswith("not meaningful")
+    """A metric applies unless it is marked not meaningful for this kind of company, or not
+    standard for its industry."""
+    why = str(cell.get("why", ""))
+    return not (why.startswith("not meaningful") or why.startswith(NOT_STANDARD))
+
+
+def mark_gross_margin_not_standard(companies):
+    """Where fewer than 25% of a GICS industry's companies report a gross margin (cost of
+    revenue) for their latest fiscal year, a missing gross margin in that industry reads
+    "not standard for this industry". Returns {industry: share reporting} for those industries."""
+    by_industry = {}
+    for c in companies:
+        if c.get("annual") and c.get("gics_industry"):
+            by_industry.setdefault(c["gics_industry"], []).append(c)
+    marked = {}
+    for industry, members in by_industry.items():
+        cells = [c["annual"][-1]["metrics"]["gross_margin"] for c in members]
+        eligible = [x for x in cells if not str(x.get("why", "")).startswith("not meaningful")]
+        if not eligible:
+            continue
+        share = sum(1 for x in eligible if x.get("v") is not None) / len(eligible)
+        if share >= GROSS_MARGIN_MIN_SHARE:
+            continue
+        marked[industry] = share
+        for c in members:
+            for row in (c.get("annual") or []) + (c.get("quarterly") or []):
+                for key in ("gross_margin", "gross_profit"):
+                    cell = row["metrics"].get(key)
+                    if cell is not None and cell.get("v") is None and str(cell.get("why", "")).startswith("not reported"):
+                        row["metrics"][key] = {"v": None, "why": NOT_STANDARD}
+    return marked
 
 
 def complete_for_industry(company):

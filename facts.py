@@ -56,6 +56,7 @@ TAGS = {
         "DepreciationAmortizationAndAccretionNet", "Depreciation",
     ],
     "income_tax": ["IncomeTaxExpenseBenefit"],
+    "interest_paid": ["InterestPaidNet", "InterestPaid"],
     "pretax_income": [
         "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
         "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
@@ -138,8 +139,9 @@ def missing(why=NOT_REPORTED, src=None):
 class Facts:
     """Index of one company's us-gaap facts by tag, keeping the latest filing of each period."""
 
-    def __init__(self, companyfacts):
+    def __init__(self, companyfacts, debt_override=None):
         self.raw = companyfacts.get("facts", {}).get("us-gaap", {})
+        self.debt_override = debt_override or {}  # end -> {"total", "finance", "src", "parts"}
         self.durations = {}   # tag -> {(start, end): val}
         self.instants = {}    # tag -> {end: val}
         self.annual_keys = {}  # tag -> periods filed in an annual report
@@ -298,7 +300,7 @@ def flows(facts, getter):
     """Income-statement and cash-flow values for one period. Returns name -> (value, src)."""
     out = {"revenue": pick_revenue(facts, getter)}
     for name in ("cost_of_revenue", "gross_profit", "operating_income", "net_income", "ocf",
-                 "capex", "d_and_a", "income_tax", "pretax_income"):
+                 "capex", "d_and_a", "income_tax", "pretax_income", "interest_paid"):
         out[name] = pick(facts, [name], getter)
     out["interest_expense"] = pick_interest(getter)
     return out
@@ -343,8 +345,8 @@ def interest_reason(facts, end):
 
 def debt_reason(facts):
     if any(facts.has(t) for t in ("FinanceLeaseLiability", "FinanceLeaseLiabilityNoncurrent")):
-        return "not reported (only finance lease liabilities are tagged; borrowings, if any, use no standard debt tag)"
-    return "not reported (no borrowings are tagged; the company may carry no debt)"
+        return "not reported (no debt line found in SEC data, only finance lease liabilities; check the balance sheet)"
+    return "not reported (no debt line found in SEC data; check the balance sheet)"
 
 
 def eps(facts, getter):
@@ -375,6 +377,11 @@ def balances(facts, end):
     else:
         parts = [s for s in (lt_src, st_src) if s]
         out["total_debt"] = ((lt or 0) + (st or 0), " + ".join(parts))
+    out["finance_debt"], out["debt_parts"] = 0, None
+    o = facts.debt_override.get(end)
+    if o:
+        out["total_debt"] = (o["total"], o["src"])
+        out["finance_debt"], out["debt_parts"] = o["finance"], o["parts"]
     return out
 
 
@@ -456,8 +463,12 @@ def build_period(facts, end, fl, ep, bal, prev_bal, ttm):
     if m["interest_expense"]["v"] is None:
         m["interest_expense"] = missing(interest_reason(facts, end))
     debt, cash = bal["total_debt"][0], bal["cash"][0]
-    net_debt = debt - cash if debt is not None and cash is not None else None
-    m["net_debt"] = ok(net_debt, "total debt less cash") if net_debt is not None else missing()
+    finance = bal.get("finance_debt", 0)
+    if bal.get("debt_parts"):
+        m["total_debt"]["parts"] = bal["debt_parts"]
+    net_debt = debt - finance - cash if debt is not None and cash is not None else None
+    nd_src = "total debt less finance-arm debt less cash" if finance else "total debt less cash"
+    m["net_debt"] = ok(net_debt, nd_src) if net_debt is not None else missing()
 
     # Ratios on a twelve-month basis.
     t_oi, t_da, t_int = ttm.get("operating_income"), ttm.get("d_and_a"), ttm.get("interest_expense")
@@ -473,13 +484,21 @@ def build_period(facts, end, fl, ep, bal, prev_bal, ttm):
     elif ebitda <= 0:
         m["net_debt_to_ebitda"] = missing("not meaningful (EBITDA is zero or negative)")
     else:
-        m["net_debt_to_ebitda"] = ok(net_debt / ebitda, f"(total debt less cash) / EBITDA{basis}")
-    if t_oi is None or t_int is None:
+        m["net_debt_to_ebitda"] = ok(net_debt / ebitda, f"({nd_src}) / EBITDA{basis}")
+    cash_paid = False
+    if t_int is None and fl["interest_expense"][0] is None and ttm.get("interest_paid") is not None:
+        # Only cash interest paid is tagged: use it for coverage, labelled.
+        t_int, cash_paid = ttm["interest_paid"], True
+    if t_oi is not None and t_int is None:
+        m["interest_coverage"] = missing("not reported (no interest expense or cash interest paid is tagged for this period)")
+    elif t_oi is None or t_int is None:
         m["interest_coverage"] = missing()
     elif t_int <= 0:
         m["interest_coverage"] = missing("not meaningful (no interest expense)")
     else:
-        m["interest_coverage"] = ok(t_oi / t_int, f"{ebit_name} / interest expense{basis}")
+        m["interest_coverage"] = ok(t_oi / t_int, f"{ebit_name} / {'cash interest paid (' + (fl['interest_paid'][1] or 'us-gaap:InterestPaidNet') + ')' if cash_paid else 'interest expense'}{basis}")
+        if cash_paid:
+            m["interest_coverage"]["label"] = "cash interest paid"
 
     m["roic"] = roic(t_oi, ttm.get("income_tax"), ttm.get("pretax_income"), bal, prev_bal, basis, ebit_name)
     return validate(m)
@@ -491,7 +510,7 @@ def invested_capital(bal):
     debt, eq, cash = bal["total_debt"][0], bal["equity"][0], bal["cash"][0]
     if debt is None or eq is None or cash is None:
         return None
-    return debt + eq - cash
+    return debt - bal.get("finance_debt", 0) + eq - cash
 
 
 def roic(oi, tax, pretax, bal, prev_bal, basis, ebit_name="operating income"):
@@ -569,9 +588,15 @@ def not_meaningful(sic):
     return (), ""
 
 
-def extract(companyfacts, sic=""):
-    """Annual (up to 5 fiscal years) and quarterly (up to 8 quarters) metrics."""
-    facts = Facts(companyfacts)
+TTM_KEYS = ("operating_income", "d_and_a", "interest_expense", "income_tax", "pretax_income", "interest_paid")
+
+
+def extract(companyfacts, sic="", debt_override=None):
+    """Annual (up to 5 fiscal years) and quarterly (up to 8 quarters) metrics.
+
+    `debt_override` maps period ends to total debt built from company-specific tags
+    (see overrides.py); it replaces the standard debt tags for those periods."""
+    facts = Facts(companyfacts, debt_override)
     annual_ends = facts.annual_ends(SPINE_TAGS)
     annual = []
     prev_bal = None
@@ -579,7 +604,7 @@ def extract(companyfacts, sic=""):
         fl = flows(facts, lambda tag, end=end: facts.annual_sum(tag, end))
         ep = eps(facts, lambda tag, end=end: (facts.annual(tag, end), None))
         bal = balances(facts, end)
-        ttm = {k: fl[k][0] for k in ("operating_income", "d_and_a", "interest_expense", "income_tax", "pretax_income")}
+        ttm = {k: fl[k][0] for k in TTM_KEYS}
         if i and days(annual_ends[i - 1], end) > 400:
             prev_bal = None
         annual.append({"end": end, "metrics": build_period(facts, end, fl, ep, bal, prev_bal, ttm)})
@@ -598,7 +623,7 @@ def extract(companyfacts, sic=""):
         ttm = {"basis": " (trailing four quarters)"}
         n = len(q_flows)
         consecutive = n >= 4 and days(q_ends[n - 4], end) < 300
-        for k in ("operating_income", "d_and_a", "interest_expense", "income_tax", "pretax_income"):
+        for k in TTM_KEYS:
             ttm[k] = sum4([f[k][0] for f in q_flows[-4:]]) if consecutive else None
         prev = q_bal[-5] if n >= 5 and 330 <= days(q_ends[n - 5], end) <= 400 else None
         quarterly.append({"end": end, "metrics": build_period(facts, end, fl, ep, bal, prev, ttm)})
