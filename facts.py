@@ -6,6 +6,7 @@ behind it. A value that the filings do not report, or that fails a check, is sto
 null with the reason, and the page shows "not reported" instead of a guess.
 """
 import math
+import re
 from datetime import date, timedelta
 
 FORMS = {"10-K", "10-K/A", "10-Q", "10-Q/A", "10-KT", "10-KT/A", "20-F", "20-F/A", "40-F", "40-F/A"}
@@ -194,9 +195,22 @@ class Facts:
         self.history = {}      # tag -> {(start, end): [(filed, value), ...]} every filing's value
         self.restated = set()  # (tag, end) quarters derived from figures as filed before a restatement
         self.sic = ""
+        self.plan = {}         # metric name -> tag (or revenue method) chosen once for the company
+        self.compatible = {}   # metric name -> other tags that carry the same line
 
     def _load(self, tag):
         if tag in self.durations:
+            return
+        if "+" in tag:  # a combination of tags: their sum wherever every part is reported
+            parts = tag.split("+")
+            for t in parts:
+                self._load(t)
+            common = lambda store: set.intersection(*(set(store[t]) for t in parts))
+            self.durations[tag] = {k: sum(self.durations[t][k] for t in parts) for k in common(self.durations)}
+            self.instants[tag] = {k: sum(self.instants[t][k] for t in parts) for k in common(self.instants)}
+            self.filed[tag] = {k: max(self.filed[t].get(k, "") for t in parts) for k in self.durations[tag]}
+            self.history[tag] = {}
+            self.annual_keys[tag] = set.intersection(*(self.annual_keys[t] for t in parts))
             return
         units = self.raw.get(tag, {}).get("units", {})
         unit = next((u for u in ("USD", "USD/shares", "shares") if u in units), None)
@@ -230,7 +244,7 @@ class Facts:
         self.annual_keys[tag] = annual_keys
 
     def has(self, tag):
-        return tag in self.raw
+        return all(t in self.raw for t in tag.split("+"))
 
     def annual(self, tag, end):
         self._load(tag)
@@ -458,11 +472,12 @@ def current_only_reason(when, value):
             f"long-term debt is tagged at {when}, so the long-term line is missing here; check the balance sheet)")
 
 
-def fmt_usd(v):
+def fmt_usd(v, places=1):
+    sign = "-" if v < 0 else ""
     for div, unit in ((1e9, "B"), (1e6, "M")):
         if abs(v) >= div:
-            return f"${v / div:.1f}{unit}"
-    return f"${v:,.0f}"
+            return f"{sign}${abs(v) / div:.{places}f}{unit}"
+    return f"{sign}${abs(v):,.0f}"
 def restore_lost_year(dur, annual_keys, filed, history):
     """A 10-K that tags the full-year amount with a three-month context can leave companyfacts
     with no full-year fact at all, because the SEC keeps one fact per calendar frame (L3Harris
@@ -510,8 +525,14 @@ SPINE_TAGS = TAGS["revenue_total"] + TAGS["revenue_fallback"][:3] + ["NetIncomeL
 
 
 def pick(facts, names, getter):
-    """First tag in the lists `names` with a value from `getter(tag)`; returns (value, src)."""
+    """Value of a metric for one period: the company's planned tag for that metric (one tag per
+    company per metric, the same for annual, quarterly and TTM values), or a tag the company
+    switched to for this period. Without a plan, the first tag in `names` with a value.
+    Returns (value, src)."""
     for name in names:
+        planned = facts.plan.get(name) if facts is not None else None
+        if planned:
+            return pick_planned(facts, name, getter)
         for tag in TAGS[name]:
             got = getter(tag)
             if got is not None and got[0] is not None:
@@ -519,34 +540,188 @@ def pick(facts, names, getter):
     return None, None
 
 
+def pick_planned(facts, name, getter):
+    planned = facts.plan[name]
+    got = getter(planned)
+    if got is not None and got[0] is not None and sign_ok(name, planned, got[0]):
+        return value_src(name, planned, got)
+    for tag in facts.compatible.get(name, []):
+        got = getter(tag)
+        if got is not None and got[0] is not None and sign_ok(name, tag, got[0]):
+            v, src = value_src(name, tag, got)
+            return v, src + f"; the company tagged this period as {plain(tag)} rather than {plain(planned)}"
+    return None, None
+
+
+def plain(tag):
+    return " + ".join(tag.split("+"))
+
+
+def sign_ok(name, tag, v):
+    if name != "interest_expense":
+        return True
+    return v < 0 if tag in NET_INTEREST_TAGS else v >= 0
+
+
+def value_src(name, tag, got):
+    if name == "interest_expense" and tag in NET_INTEREST_TAGS:
+        return -got[0], tag_src(tag, got[1]) + " (net interest expense: interest income already deducted)"
+    return got[0], tag_src(tag, got[1])
+
+
+# Metrics whose tag is chosen once per company (flows; balances keep their own rules).
+PLANNED = ("cost_of_revenue", "gross_profit", "operating_income", "net_income", "ocf", "capex", "d_and_a",
+           "income_tax", "pretax_income", "interest_paid", "interest_expense", "eps_diluted", "diluted_shares")
+SAME_LINE = 0.02
+
+
+# Tag combinations that can stand for a single tag, if the filings show they are the same line:
+# Alliant Energy files total capital spending as PaymentsToAcquirePropertyPlantAndEquipment in
+# 10-Qs but as its two parts in the 10-K.
+BANK_REVENUE = "InterestIncomeExpenseNet+NoninterestIncome"
+LANDLORD_REVENUE = "RevenueFromContractWithCustomerExcludingAssessedTax+OperatingLeaseLeaseIncome"
+COMBOS = {"capex": ["PaymentsToAcquireOtherPropertyPlantAndEquipment+PaymentsToAcquireOtherProductiveAssets"],
+          "revenue": [BANK_REVENUE, LANDLORD_REVENUE]}
+
+
+def candidates(name):
+    if name == "capex":
+        return TAGS["capex"] + COMBOS["capex"]
+    if name == "interest_expense":
+        return TAGS["interest_expense"] + NET_INTEREST_TAGS
+    if name == "revenue":
+        return TAGS["revenue_total"] + TAGS["revenue_fallback"] + COMBOS["revenue"]
+    return TAGS[name]
+
+
+VOLATILE = ("net_income", "operating_income", "pretax_income", "income_tax")
+
+
+def same_line(facts, a, b, name=""):
+    """True when tags a and b carry the same line for this company: equal (within 2%) in every
+    period both report (the latest four), or, if they never overlap, a switch from one to the
+    other with yearly rates within a factor of two."""
+    facts._load(a), facts._load(b)
+    flip = lambda t, d: {k: -v for k, v in d.items()} if t in NET_INTEREST_TAGS else d  # net interest is negative
+    da, db = flip(a, facts.durations[a]), flip(b, facts.durations[b])
+    both = sorted(set(da) & set(db), key=lambda k: k[1])[-4:]
+    if both:
+        return all(abs(da[k] - db[k]) <= SAME_LINE * max(abs(da[k]), abs(db[k]), 1) for k in both)
+    if not da or not db:
+        ia, ib = facts.instants.get(a, {}), facts.instants.get(b, {})
+        return not da and not db and bool(ia) and bool(ib)
+    def rate(d):  # median daily rate over the latest four periods
+        recent = sorted(d.items(), key=lambda kv: kv[0][1])[-4:]
+        vals = sorted(v / days(s, e) for (s, e), v in recent)
+        return vals[len(vals) // 2]
+    if name in VOLATILE:
+        return True  # earnings swing in sign and size; a tag used in other periods is a switch
+    ra, rb = rate(da), rate(db)
+    if ra == 0 or rb == 0 or (ra > 0) != (rb > 0):
+        return False
+    return 0.5 <= ra / rb <= 2
+
+
+def make_plan(facts, annual_ends, quarter_ends):
+    """One tag per metric for the company, used for every annual, quarterly and TTM value: the
+    first tag, in priority order, that (alone or with tags the filings show carry the same line)
+    has a value in the latest 10-K (the latest quarter if there is no annual figure). Other tags
+    are used only for periods where the company switched to one of those same-line tags."""
+    facts.plan, facts.compatible = {}, {}
+    ends = [lambda tag, e=e: (facts.annual(tag, e), None) for e in reversed(annual_ends)] + \
+           [lambda tag, e=e: facts.quarter(tag, e) for e in reversed(quarter_ends)]
+    for name in PLANNED:
+        tags = [t for t in candidates(name) if facts.has(t)]
+        if not tags:
+            continue
+        same = {t: [u for u in tags if u != t and same_line(facts, t, u, name)] for t in tags}
+        for getter in ends:
+            has = lambda u: (g := getter(u)) is not None and g[0] is not None and sign_ok(name, u, g[0])
+            chosen = next((t for t in tags if t in TAGS.get(name, []) + NET_INTEREST_TAGS and any(has(u) for u in [t] + same[t])), None)
+            if chosen:
+                # The plan is the tag the latest 10-K itself uses; the rest of its line are the
+                # tags the company used for the same line in other periods.
+                used = next(u for u in [chosen] + same[chosen] if has(u))
+                facts.plan[name] = used
+                line = [chosen] + same[chosen] + same[used]
+                facts.compatible[name] = [u for i, u in enumerate(line) if u != used and u not in line[:i]]
+                break
+    for getter in ends:
+        method = revenue_method(facts, getter)
+        if method:
+            method = {"bank": BANK_REVENUE, "landlord": LANDLORD_REVENUE}.get(method, method)
+            facts.plan["revenue"] = method
+            facts.compatible["revenue"] = [t for t in candidates("revenue") if t != method and facts.has(t)
+                                           and same_line(facts, method, t)]
+            break
+
+
 def tag_src(tag, derived=None):
-    return f"us-gaap:{tag}" + (f" ({derived})" if derived else "")
+    return " + ".join(f"us-gaap:{t}" for t in tag.split("+")) + (f" ({derived})" if derived else "")
 
 
-def pick_revenue(facts, getter):
+def revenue_method(facts, getter):
+    """How revenue is measured for one period: a tag, "landlord" (contract revenue + rental
+    income) or "bank" (net interest income + noninterest income)."""
     found = []
     for tag in TAGS["revenue_total"]:
         got = getter(tag)
         if got is not None and got[0] is not None:
-            found.append((got[0], tag_src(tag, got[1])))
+            found.append((got[0], tag))
     lease = getter("OperatingLeaseLeaseIncome")
     rfcc = getter("RevenueFromContractWithCustomerExcludingAssessedTax")
     revs = getter("Revenues")
     if (lease and lease[0] is not None and rfcc and rfcc[0] is not None and lease[0] > rfcc[0]
             and not (revs and revs[0] is not None)):
-        # Landlords (Camden): contract revenue excludes rent, which is tagged as lease income.
-        return rfcc[0] + lease[0], (f"{tag_src('RevenueFromContractWithCustomerExcludingAssessedTax', rfcc[1])} + "
-                                    f"{tag_src('OperatingLeaseLeaseIncome', lease[1])} (rental income)")
-    if found:
-        return max(found, key=lambda x: x[0])
-    v, src = pick(facts, ["revenue_fallback"], getter)
-    if v is not None:
-        return v, src
-    # Banks: net interest income plus noninterest income.
+        return "landlord"
     nii, fee = getter("InterestIncomeExpenseNet"), getter("NoninterestIncome")
-    if nii and fee and nii[0] is not None and fee[0] is not None:
-        return nii[0] + fee[0], (f"{tag_src('InterestIncomeExpenseNet', nii[1])} + "
-                                 f"{tag_src('NoninterestIncome', fee[1])}")
+    bank = nii and fee and nii[0] is not None and fee[0] is not None
+    if bank and str(facts.sic)[:2] in ("60", "61", "62") and not found:
+        return "bank"  # a bank's contract-revenue tags hold only part of its revenue (Regions)
+    if found:
+        return max(found)[1]
+    for tag in TAGS["revenue_fallback"]:
+        got = getter(tag)
+        if got is not None and got[0] is not None:
+            return tag
+    return "bank" if bank else None
+
+
+def pick_revenue(facts, getter):
+    method = facts.plan.get("revenue") or revenue_method(facts, getter)
+    method = {BANK_REVENUE: "bank", LANDLORD_REVENUE: "landlord"}.get(method, method)
+    if method == "landlord":
+        lease = getter("OperatingLeaseLeaseIncome")
+        rfcc = getter("RevenueFromContractWithCustomerExcludingAssessedTax")
+        if lease and lease[0] is not None and rfcc and rfcc[0] is not None:
+            return rfcc[0] + lease[0], (f"{tag_src('RevenueFromContractWithCustomerExcludingAssessedTax', rfcc[1])} + "
+                                        f"{tag_src('OperatingLeaseLeaseIncome', lease[1])} (rental income)")
+        return compatible_revenue(facts, getter, LANDLORD_REVENUE)
+    if method == "bank":
+        nii, fee = getter("InterestIncomeExpenseNet"), getter("NoninterestIncome")
+        if nii and fee and nii[0] is not None and fee[0] is not None:
+            return nii[0] + fee[0], (f"{tag_src('InterestIncomeExpenseNet', nii[1])} + "
+                                     f"{tag_src('NoninterestIncome', fee[1])}")
+        return compatible_revenue(facts, getter, BANK_REVENUE)
+    if method is None:
+        return None, None
+    got = getter(method)
+    if got is not None and got[0] is not None:
+        return got[0], tag_src(method, got[1])
+    return compatible_revenue(facts, getter, method)
+
+
+def compatible_revenue(facts, getter, method):
+    for tag in facts.compatible.get("revenue", []):
+        if tag in (BANK_REVENUE, LANDLORD_REVENUE):
+            parts = [getter(t) for t in tag.split("+")]
+            if all(p is not None and p[0] is not None for p in parts):
+                return sum(p[0] for p in parts), " + ".join(tag_src(t, p[1]) for t, p in zip(tag.split("+"), parts)) + \
+                    f"; the company tagged this period as {plain(tag)} rather than {plain(method)}"
+            continue
+        got = getter(tag)
+        if got is not None and got[0] is not None:
+            return got[0], tag_src(tag, got[1]) + f"; the company tagged this period as {plain(tag)} rather than {plain(method)}"
     return None, None
 
 
@@ -556,16 +731,19 @@ def flows(facts, getter):
     for name in ("cost_of_revenue", "gross_profit", "operating_income", "net_income", "ocf",
                  "capex", "d_and_a", "income_tax", "pretax_income", "interest_paid"):
         out[name] = pick(facts, [name], getter)
-    out["interest_expense"] = pick_interest(getter)
+    out["interest_expense"] = pick_interest(getter, facts)
     return out
 
 
 NET_INTEREST_TAGS = ["InterestIncomeExpenseNonoperatingNet", "InterestIncomeExpenseNet"]
 
 
-def pick_interest(getter):
+def pick_interest(getter, facts=None):
     """Gross interest expense, skipping a tag whose value has the wrong sign. Otherwise net
-    interest expense (interest expense less interest income), when the net figure is an expense."""
+    interest expense (interest income less interest expense), when the net figure is an expense.
+    With a plan, the company's planned tag."""
+    if facts is not None and facts.plan.get("interest_expense"):
+        return pick_planned(facts, "interest_expense", getter)
     for tag in TAGS["interest_expense"]:
         got = getter(tag)
         if got is not None and got[0] is not None and got[0] >= 0:
@@ -1159,13 +1337,113 @@ def flag_repeats(facts, end, m):
             m[k] = missing(hit[0])
 
 
-def ttm_row(facts, end, bal, prev_bal, shares):
+def fourth_quarter_across_tags(facts, end, fl):
+    """A fourth quarter whose 10-K and 10-Qs file the line under different same-line tags
+    (Alliant's capital spending): the fiscal year less the nine months to the third quarter."""
+    prior = max((e for e in facts.year_ends if e < end and 330 <= days(e, end) <= 400), default=None)
+    if not prior:
+        return
+    start = (date.fromisoformat(prior) + timedelta(days=1)).isoformat()
+    q3 = (date.fromisoformat(end) - timedelta(days=91)).isoformat()
+    year = flows(facts, lambda tag: (facts.annual(tag, end), None))
+    nine = flows(facts, lambda tag: facts.ytd(tag, start, q3, slack=10))
+    for k, (v, _) in fl.items():
+        # Only across tags: with one tag the quarter's own rules (restatements) already decided.
+        if v is None and year[k][0] is not None and nine[k][0] is not None \
+                and year[k][1].split(" (")[0].split(";")[0] != nine[k][1].split(" (")[0].split(";")[0]:
+            fl[k] = (year[k][0] - nine[k][0], f"{year[k][1]} for the fiscal year - {nine[k][1]} for the nine months before")
+
+
+RECONCILE_KEYS = ("revenue", "operating_income", "net_income", "ocf", "capex")
+TTM_TOLERANCE = 0.005   # TTM against the sum of the last four quarters
+YEAR_TOLERANCE = 0.02   # four quarters against the fiscal year
+
+
+def gap(a, b):
+    return abs(a - b) / max(abs(a), abs(b), 1)
+
+
+def reconcile(facts, out):
+    """Checks across views; each failure flags the cell and is listed in out["checks"]:
+    TTM flows equal the sum of the last four quarters; four quarters equal the fiscal year
+    within 2%; capex is not below any single capex line for the same period."""
+    checks = []
+    q = {r["end"]: r for r in out["quarterly"]}
+    q_ends = sorted(q)
+
+    def flag(row, key, text, check, freq):
+        cell = row["metrics"][key]
+        cell["flag"] = (cell.get("flag") + "; " if cell.get("flag") else "") + text
+        checks.append({"check": check, "freq": freq, "end": row["end"], "metric": key, "detail": text})
+
+    def last_four(end):
+        if end not in q:
+            return None
+        i = q_ends.index(end)
+        four = q_ends[i - 3:i + 1] if i >= 3 else []
+        if len(four) < 4 or days(four[0], end) > 300:
+            return None
+        return [q[e] for e in four]
+
+    for row in out["ttm"]:
+        four = last_four(row["end"])
+        if not four:
+            continue
+        for k in RECONCILE_KEYS:
+            v, vals = row["metrics"][k].get("v"), [r["metrics"][k].get("v") for r in four]
+            if v is None or any(x is None for x in vals):
+                continue
+            if gap(v, sum(vals)) > TTM_TOLERANCE:
+                flag(row, k, f"twelve months ({fmt_usd(v, 3)}) differ from the sum of the last four quarters ({fmt_usd(sum(vals), 3)})",
+                     "ttm_vs_quarters", "ttm")
+    for row in out["annual"]:
+        four = last_four(row["end"])
+        if not four:
+            continue
+        for k in RECONCILE_KEYS:
+            v, vals = row["metrics"][k].get("v"), [r["metrics"][k].get("v") for r in four]
+            if v is None or any(x is None for x in vals):
+                continue
+            if gap(v, sum(vals)) > YEAR_TOLERANCE:
+                flag(row, k, f"the four quarters add to {fmt_usd(sum(vals))} against {fmt_usd(v)} for the fiscal year",
+                     "quarters_vs_year", "annual")
+    getters = {"annual": lambda tag, e: (facts.annual(tag, e), None), "quarterly": lambda tag, e: facts.quarter(tag, e),
+               "ttm": lambda tag, e: facts.ttm(tag, e)}
+    for freq, get in getters.items():
+        for row in out[freq]:
+            cell = row["metrics"]["capex"]
+            if cell.get("v") is None:
+                continue
+            parts = [(t, get(t, row["end"])[0]) for t in TAGS["capex"] if facts.has(t)]
+            parts = [(t, v) for t, v in parts if v is not None]
+            if parts:
+                t, top = max(parts, key=lambda x: x[1])
+                if top > cell["v"] * (1 + YEAR_TOLERANCE):
+                    flag(row, "capex", f"capital expenditures ({fmt_usd(cell['v'])}) are below a single capex line, us-gaap:{t} ({fmt_usd(top)})",
+                         "capex_below_component", freq)
+    out["checks"] = checks
+
+
+def ttm_row(facts, end, bal, prev_bal, shares, four=None):
     """Trailing twelve months to a quarter end: flows from Facts.ttm (the 10-K's own figures
     when the quarter closes a fiscal year), balances at the quarter end, ratios on the same
     twelve months. EPS is the 10-K's at a fiscal year-end and otherwise not derived, since
     EPS does not add up across periods."""
     year_end = end in facts.year_ends
     fl = flows(facts, lambda tag: facts.ttm(tag, end))
+    if four and not year_end:
+        # The sum of the last four quarters comes first, so TTM always equals the quarters shown
+        # (quarters already keep one reporting basis across restatements).
+        for k in fl:
+            total = sum4([f[k][0] for f in four])
+            if total is not None:
+                names = []
+                for f in four:
+                    src = f[k][1] or ""
+                    tags = re.findall(r"us-gaap:[A-Za-z]+", src)
+                    units = [" + ".join(tags)] if " + us-gaap" in src and " for the " not in src else tags
+                    names += [u for u in units if u and u not in names]
+                fl[k] = (total, " / ".join(names) + " (sum of the last four quarters)")
     ep = eps(facts, lambda tag: (facts.annual(tag, end), None)) if year_end else (None, None)
     fy = max((e for e in facts.year_ends if e < end and days(e, end) <= 380), default=None)
     prior_fy = max((e for e in facts.year_ends if fy and e < fy and 330 <= days(e, fy) <= 400), default=None)
@@ -1203,6 +1481,7 @@ def extract(companyfacts, sic="", debt_override=None):
     facts.sic = str(sic or "")
     annual_ends = facts.annual_ends(SPINE_TAGS)
     facts.year_ends = set(annual_ends)
+    make_plan(facts, annual_ends, facts.quarter_ends(SPINE_TAGS))
     annual = []
     prev_bal = None
     for i, end in enumerate(annual_ends):
@@ -1224,6 +1503,8 @@ def extract(companyfacts, sic="", debt_override=None):
     for end in q_ends:
         getter = lambda tag, end=end: facts.quarter(tag, end)
         fl = flows(facts, getter)
+        if end in facts.year_ends and any(v is None for v, _ in fl.values()):
+            fourth_quarter_across_tags(facts, end, fl)
         ep = eps(facts, lambda tag, end=end: facts.quarter(tag, end, allow_derived=False))
         bal = balances(facts, end)
         q_flows.append(fl)
@@ -1240,7 +1521,7 @@ def extract(companyfacts, sic="", debt_override=None):
                           "_shares": pick(facts, ["diluted_shares"], lambda tag, end=end: facts.quarter(tag, end, allow_derived=False)),
                           "_rev_ttm": sum4([f["revenue"][0] for f in q_flows[-4:]]) if consecutive else None,
                           "_q4": end in facts.year_ends})
-        ttm_rows.append(ttm_row(facts, end, bal, prev, quarterly[-1]["_shares"]))
+        ttm_rows.append(ttm_row(facts, end, bal, prev, quarterly[-1]["_shares"], q_flows[-4:] if consecutive else None))
     add_derived(quarterly, "quarterly")
     quarterly = quarterly[-QUARTERS:]
     ttm_rows = [r for r in ttm_rows if r["metrics"]["revenue"].get("v") is not None or r["metrics"]["net_income"].get("v") is not None]
@@ -1253,6 +1534,9 @@ def extract(companyfacts, sic="", debt_override=None):
         for k in skip:
             row["metrics"][k] = missing(why)
 
+    out = {"annual": annual, "quarterly": quarterly, "ttm": ttm_rows}
+    reconcile(facts, out)
+
     maturities = []
     if annual:
         end = annual[-1]["end"]
@@ -1261,5 +1545,5 @@ def extract(companyfacts, sic="", debt_override=None):
             if finite(v) and v >= 0:
                 when = f"12 months to {MONTHS[int(end[5:7]) - 1]} {int(end[:4]) + offset}" if offset else label
                 maturities.append({"label": when, "v": v, "src": tag_src(tag)})
-    return {"annual": annual, "quarterly": quarterly, "ttm": ttm_rows, "maturities": maturities,
+    return {"annual": annual, "quarterly": quarterly, "ttm": ttm_rows, "checks": out["checks"], "maturities": maturities,
             "maturities_as_of": annual[-1]["end"] if annual and maturities else None}

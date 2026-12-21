@@ -7,7 +7,7 @@
   "Fox Corporation",
   "News Corp"
  ],
- "flagged_checks": 13,
+ "flagged_checks": 156,
  "complete_for_industry": 359,
  "complete_for_industry_share": 0.7137176938369781,
  "by_sector": {
@@ -321,7 +321,7 @@
    "ratio": 2.11,
    "derived": false,
    "label": null,
-   "src": "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax"
+   "src": "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax; the company tagged this period as RevenueFromContractWithCustomerIncludingAssessedTax rather than RevenueFromContractWithCustomerExcludingAssessedTax"
   },
   {
    "ticker": "MU",
@@ -497,7 +497,7 @@
    "ratio": 1.82,
    "derived": false,
    "label": null,
-   "src": "us-gaap:Revenues"
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
   },
   {
    "ticker": "WAT",
@@ -508,7 +508,7 @@
    "ratio": 1.96,
    "derived": false,
    "label": null,
-   "src": "us-gaap:Revenues"
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
   }
  ],
  "recent_releases": [
@@ -604,7 +604,7 @@
   "V (Class A)"
  ],
  "unmapped_sub_industries": [],
- "built": "2026-12-21T04:55:16Z",
+ "built": "2026-12-21T05:39:52Z",
  "errors": [],
  "kept_previous": [],
  "refresh": "full",
@@ -728,6 +728,86 @@
   ]
  },
  "lagging": {},
+ "checks": {
+  "failures": 240,
+  "companies": 44,
+  "by_check": {
+   "ttm_vs_quarters": 35,
+   "quarters_vs_year": 27,
+   "capex_below_component": 178
+  },
+  "companies_by_check": {
+   "ttm_vs_quarters": [
+    "APA",
+    "APTV",
+    "BDX",
+    "COIN",
+    "CSGP",
+    "DD",
+    "DLR",
+    "EBAY",
+    "EXR",
+    "HIG",
+    "HON",
+    "IFF",
+    "KEYS",
+    "LUV",
+    "OXY",
+    "RKT",
+    "SPGI",
+    "VMRK",
+    "ZTS"
+   ],
+   "quarters_vs_year": [
+    "APTV",
+    "BDX",
+    "COIN",
+    "CSGP",
+    "DD",
+    "DLR",
+    "EBAY",
+    "EXR",
+    "HON",
+    "IFF",
+    "LUV",
+    "OXY",
+    "RKT",
+    "SPGI",
+    "VMRK",
+    "ZTS"
+   ],
+   "capex_below_component": [
+    "AMT",
+    "BXP",
+    "COIN",
+    "CPRT",
+    "CPT",
+    "EBAY",
+    "EXR",
+    "FIS",
+    "FTNT",
+    "GE",
+    "HST",
+    "INVH",
+    "IP",
+    "IRM",
+    "KIM",
+    "MCHP",
+    "MCK",
+    "PCAR",
+    "SBAC",
+    "SCHW",
+    "SNPS",
+    "SO",
+    "TPL",
+    "VICI",
+    "WEC",
+    "WELL",
+    "WM",
+    "WMB"
+   ]
+  }
+ },
  "metric_list": [
   {
    "key": "revenue",

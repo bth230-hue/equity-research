@@ -462,6 +462,15 @@ def main(argv=None):
         summary["class_eps"] = sorted(
             [e for e in last.get("class_eps") or [] if e.split(" ")[0] not in rebuilt] + class_eps_used)
     summary["lagging"] = lagging(companies)
+    failed = [(c["ticker"], x) for c in companies for x in c.get("checks") or []]
+    summary["checks"] = {
+        "failures": len(failed),
+        "companies": len({t for t, _ in failed}),
+        "by_check": {k: sum(1 for _, x in failed if x["check"] == k)
+                     for k in ("ttm_vs_quarters", "quarters_vs_year", "capex_below_component")},
+        "companies_by_check": {k: sorted({t for t, x in failed if x["check"] == k})
+                               for k in ("ttm_vs_quarters", "quarters_vs_year", "capex_below_component")},
+    }
     if args.light:
         summary["rebuilt"] = rebuilt
         print(f"Light check: rebuilt {len(rebuilt)} companies with new filings: {', '.join(rebuilt) or 'none'}")
@@ -484,6 +493,11 @@ def main(argv=None):
         print(f"  {o['ticker']:<6} {o['end']}  {o['ratio']:>5.2f}x  {'derived' if o['derived'] else 'reported'}"
               f"{' (' + o['label'] + ')' if o['label'] else ''}  {o['src']}")
     lag = summary["lagging"]
+    ch = summary["checks"]
+    print(f"Reconciliation checks: {ch['failures']} flagged values at {ch['companies']} companies "
+          + ", ".join(f"{k} {v}" for k, v in ch["by_check"].items()))
+    for t, x in failed:
+        print(f"  {t:<6} {x['freq']:<9} {x['end']}  {x['metric']:<16} {x['detail']}")
     print(f"Periods read from filing XBRL that companyfacts lacks: {len(summary['from_filings'])} companies "
           f"({', '.join(sorted(summary['from_filings']))})")
     print(f"Latest period still behind the latest 10-K/10-Q: {len(lag)}"

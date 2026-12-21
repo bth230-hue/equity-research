@@ -586,6 +586,57 @@ def quarterly_company():
     return b.json()
 
 
+class OneTagPerMetric(unittest.TestCase):
+    def company(self):
+        """Delta-like: capital spending in PaymentsToAcquireProductiveAssets, with a partial line
+        (PaymentsToAcquireOtherProductiveAssets) that is the only one tagged in two late 10-Qs."""
+        b = Builder()
+        add = lambda tag, s, e, v, form="10-Q", filed=None: b.add(tag, [fact(v, e, s, form=form, filed=filed or e)])
+        for y in (2024, 2025):
+            add("Revenues", f"{y}-01-01", f"{y}-12-31", 400, "10-K", f"{y + 1}-02-15")
+            add("PaymentsToAcquireProductiveAssets", f"{y}-01-01", f"{y}-12-31", 40, "10-K", f"{y + 1}-02-15")
+            add("PaymentsToAcquireOtherProductiveAssets", f"{y}-01-01", f"{y}-12-31", 9, "10-K", f"{y + 1}-02-15")
+        for y in (2025, 2026):
+            for i, e in enumerate((f"{y}-03-31", f"{y}-06-30", f"{y}-09-30"), 1):
+                add("Revenues", f"{y}-{3 * i - 2:02d}-01", e, 100)
+                if y == 2025 or i == 1:
+                    add("PaymentsToAcquireProductiveAssets", f"{y}-01-01", e, 10 * i)
+                add("PaymentsToAcquireOtherProductiveAssets", f"{y}-01-01", e, 2 * i)
+        return b.json()
+
+    def test_partial_line_never_stands_in(self):
+        out = F.extract(self.company())
+        q = {r["end"]: r["metrics"]["capex"] for r in out["quarterly"]}
+        self.assertEqual(q["2026-03-31"]["v"], 10)
+        self.assertIsNone(q["2026-06-30"]["v"])          # not the $2 partial line
+        self.assertIsNone({r["end"]: r for r in out["ttm"]}["2026-09-30"]["metrics"]["capex"]["v"])
+        self.assertEqual(out["annual"][-1]["metrics"]["capex"]["src"], "us-gaap:PaymentsToAcquireProductiveAssets")
+
+    def test_same_line_switch_is_used_and_labelled(self):
+        cf = self.company()
+        # the company renames its tag in 2026, restating 2025 under the new one
+        gaap = cf["facts"]["us-gaap"]
+        gaap["PaymentsToAcquirePropertyPlantAndEquipment"] = {"units": {"USD": [
+            fact(10, "2025-03-31", "2025-01-01", filed="2026-05-01"), fact(10, "2026-03-31", "2026-01-01", filed="2026-05-01"),
+            fact(20, "2026-06-30", "2026-01-01", filed="2026-08-01"), fact(30, "2026-09-30", "2026-01-01", filed="2026-11-01")]}}
+        q = {r["end"]: r["metrics"]["capex"] for r in F.extract(cf)["quarterly"]}
+        self.assertEqual(q["2026-06-30"]["v"], 10)
+        self.assertIn("the company tagged this period as PaymentsToAcquirePropertyPlantAndEquipment", q["2026-06-30"]["src"])
+
+    def test_bank_revenue_is_one_method(self):
+        b = Builder().annual("InterestIncomeExpenseNet", [4e9] * 5).annual("NoninterestIncome", [2e9] * 5).annual("NetIncomeLoss", [1e9] * 5)
+        b.add("RevenueFromContractWithCustomerIncludingAssessedTax", [fact(1e8, "2021-12-31", "2021-01-01")])
+        out = F.extract(b.json(), "6022")
+        self.assertEqual([r["metrics"]["revenue"]["v"] for r in out["annual"]], [6e9] * 5)
+
+    def test_capex_below_a_component_is_flagged(self):
+        b = standard()
+        b.annual("PaymentsToAcquireProductiveAssets", [20e9] * 5)
+        out = F.extract(b.json())
+        self.assertIn("below a single capex line", out["annual"][-1]["metrics"]["capex"]["flag"])
+        self.assertTrue(any(c["check"] == "capex_below_component" for c in out["checks"]))
+
+
 class TrailingTwelveMonths(unittest.TestCase):
     def test_ttm_rows(self):
         out = F.extract(quarterly_company())
@@ -596,7 +647,7 @@ class TrailingTwelveMonths(unittest.TestCase):
         self.assertIn("four quarters", last["revenue"]["src"])
         # OCF: 100 + 90 - 80; capex across tags: 40 + 29 - 29
         self.assertEqual(last["ocf"]["v"], 110)
-        self.assertIn("year-to-date", last["ocf"]["src"])
+        self.assertIn("sum of the last four quarters", last["ocf"]["src"])
         self.assertEqual(last["capex"]["v"], 40)
         self.assertIn("PaymentsToAcquireProductiveAssets", last["capex"]["src"])
         self.assertEqual(last["fcf"]["v"], 70)

@@ -52,6 +52,8 @@ select{display:block;margin-top:4px;padding:8px 10px;border:1px solid #bacbce;bo
 .toggle button{border:0;background:#fff;padding:8px 14px;font-weight:600;cursor:pointer}
 .toggle button[aria-pressed=true]{background:var(--ink);color:#fff}
 #chartHead p{overflow-wrap:anywhere}
+.info{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;border:1px solid var(--rule);background:var(--surface);color:var(--sea);font:italic 700 12px/1 Georgia,serif;cursor:pointer;vertical-align:middle;margin-left:4px;padding:0}.info[aria-expanded=true]{background:var(--mist)}
+.formula{font-size:13px;color:var(--muted);background:var(--faint);border-radius:6px;padding:8px 10px;margin:0 0 8px}
 #chart{position:relative}
 #chart svg{display:block;width:100%;overflow:visible}
 #chart text{fill:var(--muted);font-size:11px}
@@ -547,7 +549,7 @@ async function showCompany(t){
   const sel = document.getElementById("metric");
   sel.value = state.metric;
   sel.addEventListener("change", () => { state.metric = sel.value; setParams({m: state.metric}); drawChart(c); drawNote(c); });
-  document.querySelectorAll(".toggle button[data-f]").forEach(b => b.addEventListener("click", () => { state.freq = b.dataset.f; setParams({f: state.freq}); drawChart(c); drawTable(c); drawNote(c); drawFlags(c); }));
+  document.querySelectorAll(".toggle button[data-f]").forEach(b => b.addEventListener("click", () => { state.freq = b.dataset.f; setParams({f: state.freq}); drawChart(c); drawTable(c); drawNote(c); drawFlags(c); drawCredit(c); }));
   document.getElementById("cmpbtn").addEventListener("click", () => openCompare(c, state.freq, state.metric));
   document.querySelectorAll("#histToggle button").forEach(b => b.addEventListener("click", () => { state.history = b.dataset.h; setParams({h: state.history === "latest" ? "latest" : ""}); drawTable(c); }));
   wireWatch(c.ticker);
@@ -614,7 +616,10 @@ function drawChart(c){
   const shownLabel = last && last.label ? last.label : labelOf(key);
   document.getElementById("chartHead").innerHTML = `<span class="caps">${esc(shownLabel)}${ttm}</span>
     <p style="font-size:28px;font-weight:650;letter-spacing:-.6px;margin:4px 0 2px">${last && last.v !== null ? esc(fmt(last.v, kind)) + yoyBadge(rows, state.freq, key, kind) : '<span class="dim" style="font-size:16px;font-style:italic">' + esc(last ? last.why : "not reported") + '</span>'}</p>
-    <p class="dim" style="margin-bottom:8px">${rows.length ? esc(periodLabel(rows[rows.length-1], state.freq)) : "No periods"}${last && last.src ? " · " + esc(last.src) : ""}</p>${last && last.flag ? `<p class="warn">Check: ${esc(last.flag)}</p>` : ""}`;
+    <p class="dim" style="margin-bottom:8px">${rows.length ? esc(periodLabel(rows[rows.length-1], state.freq)) : "No periods"}${last && (last.src || last.why) ? ` <button class="info" id="formulaBtn" aria-expanded="false" aria-controls="formula" title="Show how this value is built">i<span class="sr"> How this value is built</span></button>` : ""}</p>
+    <p class="formula" id="formula" hidden>${last ? esc(last.src || last.why || "") : ""}</p>${last && last.flag ? `<p class="warn">Check: ${esc(last.flag)}</p>` : ""}`;
+  const fb = document.getElementById("formulaBtn");
+  if (fb) fb.addEventListener("click", () => { const f = document.getElementById("formula"), open = f.hidden; f.hidden = !open; fb.setAttribute("aria-expanded", String(open)); });
   const el = document.getElementById("chart");
   if (!rows.length) { el.innerHTML = '<p class="empty">No periods reported.</p>'; return; }
   const W = 640, H = 220, L = 58, R = 8, T = 10, B = 26;
@@ -750,16 +755,17 @@ function drawPeers(c){
 }
 
 function drawCredit(c){
-  const el = document.getElementById("credit");
-  const a = (c.annual||[])[(c.annual||[]).length-1], q = (c.quarterly||[])[(c.quarterly||[]).length-1];
-  const latest = q || a;
+  // Follows the view selected above, so its figures match the chart and table.
+  const el = document.getElementById("credit"), freq = state.freq;
+  const rowsF = c[freq] || [];
+  const latest = rowsF[rowsF.length - 1];
   const kpi = (label, cell, kind, when) => {
     const ok = cell && cell.v !== null && cell.v !== undefined;
     return `<div class="kpi ${ok?"":"nr"}" title="${esc(cell && (cell.src || cell.why) || "")}"><span class="caps">${esc(label)}</span><b>${ok ? esc(fmt(cell.v, kind)) : esc(cell && cell.why && cell.why.startsWith("not meaningful") ? "not meaningful" : "not reported")}</b><small>${esc(when)}${ok && cell.label ? " · " + esc(cell.label) : ""}</small>${ok && cell.flag ? '<small class="warn">Check: implied interest rate above 12%</small>' : ""}</div>`;
   };
   if (!latest) { el.innerHTML = '<h2>Credit</h2><p class="empty">Not reported.</p>'; return; }
-  const when = periodLabel(latest, q ? "quarterly" : "annual"), basis = q ? "trailing four quarters to " + mon(q.end) : when;
-  let h = `<h2>Credit</h2><div class="kpis">
+  const when = periodLabel(latest, freq), basis = freq === "quarterly" ? "trailing four quarters to " + mon(latest.end) : freq === "ttm" ? "twelve months to " + mon(latest.end) : when;
+  let h = `<h2>Credit <small class="dim" style="font-weight:400;font-size:13px">${esc(when)}, as in the ${freq === "ttm" ? "TTM" : freq} view</small></h2><div class="kpis">
     ${kpi("Total debt", latest.metrics.total_debt, "usd", when)}
     ${kpi("Cash", latest.metrics.cash, "usd", when)}
     ${kpi("Net debt", latest.metrics.net_debt, "usd", when)}
@@ -1109,9 +1115,9 @@ async function showScreen(q){
     SCREEN_FILTERS.forEach(([k]) => { params[k] = box(k).value; });
     setParams(params);
     document.getElementById("count").textContent = `${shown.length} of ${pool.length} ${fs.value ? fs.value + " " : ""}tickers match. ${fails.length} do not meet the criteria. ${missing.length} have missing data for a filter.`;
-    document.getElementById("screen").innerHTML = `<table><thead><tr>${cols.map(([k, l]) => `<th class="sort" data-k="${k}" tabindex="0"${["t","n","s"].includes(k) ? ' style="text-align:left"' : ""} ${k === sort ? `aria-sort="${dir === 1 ? "ascending" : "descending"}"` : ""}>${l}</th>`).join("")}</tr></thead><tbody>${shown.map(r => `<tr><th><a href="#/${esc(r.t)}">${esc(r.t)}</a></th><td style="text-align:left;white-space:normal">${esc(r.n)}</td><td style="text-align:left">${esc(r.s)}</td>${cols.slice(3).map(([k]) => `<td>${show(k, r[k])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    document.getElementById("screen").innerHTML = `<table><thead><tr>${cols.map(([k, l]) => `<th class="sort" data-k="${k}" tabindex="0"${["t","n","s"].includes(k) ? ' style="text-align:left"' : ""} ${k === sort ? `aria-sort="${dir === 1 ? "ascending" : "descending"}"` : ""}>${l}</th>`).join("")}</tr></thead><tbody>${shown.map(r => `<tr><th><a href="#/${esc(r.t)}?f=${fb.value === "ttm" ? "ttm" : "annual"}">${esc(r.t)}</a></th><td style="text-align:left;white-space:normal">${esc(r.n)}</td><td style="text-align:left">${esc(r.s)}</td>${cols.slice(3).map(([k]) => `<td>${show(k, r[k])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     const openMiss = document.querySelector("#missing details") && document.querySelector("#missing details").open;
-    document.getElementById("missing").innerHTML = missing.length ? `<details class="miss"${openMiss ? " open" : ""}><summary>Show the ${missing.length} with missing data</summary><div class="scroller"><table><thead><tr><th style="text-align:left">Ticker</th><th style="text-align:left">Company</th><th style="text-align:left">Missing for this screen</th></tr></thead><tbody>${missing.map(([r, gaps]) => `<tr><th><a href="#/${esc(r.t)}">${esc(r.t)}</a></th><td style="text-align:left;white-space:normal">${esc(r.n)}</td><td style="text-align:left;white-space:normal">${esc(gaps.join(", "))}</td></tr>`).join("")}</tbody></table></div></details>` : "";
+    document.getElementById("missing").innerHTML = missing.length ? `<details class="miss"${openMiss ? " open" : ""}><summary>Show the ${missing.length} with missing data</summary><div class="scroller"><table><thead><tr><th style="text-align:left">Ticker</th><th style="text-align:left">Company</th><th style="text-align:left">Missing for this screen</th></tr></thead><tbody>${missing.map(([r, gaps]) => `<tr><th><a href="#/${esc(r.t)}?f=${fb.value === "ttm" ? "ttm" : "annual"}">${esc(r.t)}</a></th><td style="text-align:left;white-space:normal">${esc(r.n)}</td><td style="text-align:left;white-space:normal">${esc(gaps.join(", "))}</td></tr>`).join("")}</tbody></table></div></details>` : "";
     document.querySelectorAll("th.sort").forEach(th => {
       const go = () => { const k = th.dataset.k; if (k === sort) dir = -dir; else { sort = k; dir = ["t","n","s","nd"].includes(k) ? 1 : -1; } draw(); };
       th.addEventListener("click", go); th.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
