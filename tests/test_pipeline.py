@@ -366,6 +366,27 @@ class Pass3(unittest.TestCase):
             row["metrics"]["gross_margin"] = {"v": None, "why": "not reported"}
         self.assertEqual(analysis.mark_gross_margin_not_standard(cos2), {})
 
+    def test_gross_margin_for_reits_and_small_industries(self):
+        def co(t, sector, ind, has_gm):
+            c = F.extract(standard().json())
+            if not has_gm:
+                for row in c["annual"] + c["quarterly"]:
+                    row["metrics"]["gross_margin"] = {"v": None, "why": "not reported"}
+            c.update(ticker=t, sector=sector, gics_industry=ind)
+            return c
+        cos = [co("R1", "Real Estate", "Residential REITs", True), co("R2", "Real Estate", "Residential REITs", False),
+               co("CBRE", "Real Estate", "Real Estate Management & Development", False),
+               # a 2-company industry in a sector where most report gross margin keeps "not reported"
+               co("S1", "Tech", "Small", False), co("S2", "Tech", "Small", False)] + \
+              [co(f"T{i}", "Tech", "Big", True) for i in range(5)]
+        marked = analysis.mark_gross_margin_not_standard(cos)
+        m = {c["ticker"]: c["annual"][-1]["metrics"]["gross_margin"] for c in cos}
+        self.assertEqual(m["R1"]["why"], analysis.NOT_STANDARD)       # reported, still not standard for a REIT
+        self.assertEqual(m["R2"]["why"], analysis.NOT_STANDARD)
+        self.assertEqual(m["CBRE"]["why"], "not reported")   # 1-company industry: sector share 1 of 3 is over 25%
+        self.assertEqual(m["S1"]["why"], "not reported")
+        self.assertIn("REITs (all)", marked)
+
     def test_cash_interest_paid_used_for_coverage(self):
         b = standard()
         b.tags.pop("InterestExpense")

@@ -311,30 +311,65 @@ def applies(cell):
     return not (why.startswith("not meaningful") or why.startswith(NOT_STANDARD))
 
 
+GROSS_MARGIN_MIN_COMPANIES = 5   # smaller GICS industries use their sector's share
+REAL_ESTATE_SERVICES = "Real Estate Management & Development"
+
+
+def is_reit(c):
+    """Real Estate sector companies other than real estate services (CBRE, CoStar)."""
+    return c.get("sector") == "Real Estate" and c.get("gics_industry") != REAL_ESTATE_SERVICES
+
+
 def mark_gross_margin_not_standard(companies):
-    """Where fewer than 25% of a GICS industry's companies report a gross margin (cost of
-    revenue) for their latest fiscal year, a missing gross margin in that industry reads
-    "not standard for this industry". Returns {industry: share reporting} for those industries."""
-    by_industry = {}
-    for c in companies:
-        if c.get("annual") and c.get("gics_industry"):
-            by_industry.setdefault(c["gics_industry"], []).append(c)
-    marked = {}
-    for industry, members in by_industry.items():
+    """Gross margin reads "not standard for this industry":
+
+    - for every REIT, reported or not, since REITs are analysed on NOI and FFO; and
+    - where fewer than 25% of a GICS industry's companies report a gross margin (cost of
+      revenue) for their latest fiscal year. Only industries with at least 5 S&P 500
+      companies are judged on their own; smaller ones take their sector's share.
+    Returns {group: share reporting} for the groups marked (REITs as "REITs (all)")."""
+    def share(members):
         cells = [c["annual"][-1]["metrics"]["gross_margin"] for c in members]
         eligible = [x for x in cells if not str(x.get("why", "")).startswith("not meaningful")]
-        if not eligible:
+        return sum(1 for x in eligible if x.get("v") is not None) / len(eligible) if eligible else None
+
+    def mark(c, replace_values):
+        for row in (c.get("annual") or []) + (c.get("quarterly") or []):
+            for key in ("gross_margin", "gross_profit"):
+                cell = row["metrics"].get(key)
+                if cell is None:
+                    continue
+                if replace_values or (cell.get("v") is None and str(cell.get("why", "")).startswith("not reported")):
+                    row["metrics"][key] = {"v": None, "why": NOT_STANDARD}
+
+    with_data = [c for c in companies if c.get("annual")]
+    by_industry, by_sector = {}, {}
+    for c in with_data:
+        if c.get("gics_industry"):
+            by_industry.setdefault(c["gics_industry"], []).append(c)
+        if c.get("sector"):
+            by_sector.setdefault(c["sector"], []).append(c)
+    marked = {}
+    sector_share = {name: share(members) for name, members in by_sector.items()}  # before REITs are marked
+    reits = [c for c in with_data if is_reit(c)]
+    if reits:
+        marked["REITs (all)"] = share(reits)
+        for c in reits:
+            mark(c, True)
+    for industry, members in by_industry.items():
+        members = [c for c in members if not is_reit(c)]
+        if not members:
             continue
-        share = sum(1 for x in eligible if x.get("v") is not None) / len(eligible)
-        if share >= GROSS_MARGIN_MIN_SHARE:
+        if len(by_industry[industry]) >= GROSS_MARGIN_MIN_COMPANIES:
+            sh, basis = share(members), industry
+        else:
+            sector = members[0].get("sector")
+            sh, basis = sector_share.get(sector), f"{industry} (sector: {sector})"
+        if sh is None or sh >= GROSS_MARGIN_MIN_SHARE:
             continue
-        marked[industry] = share
+        marked[basis] = sh
         for c in members:
-            for row in (c.get("annual") or []) + (c.get("quarterly") or []):
-                for key in ("gross_margin", "gross_profit"):
-                    cell = row["metrics"].get(key)
-                    if cell is not None and cell.get("v") is None and str(cell.get("why", "")).startswith("not reported"):
-                        row["metrics"][key] = {"v": None, "why": NOT_STANDARD}
+            mark(c, False)
     return marked
 
 

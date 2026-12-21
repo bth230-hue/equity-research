@@ -1,12 +1,12 @@
 {
  "companies": 503,
- "complete_for_industry": 331,
- "complete_for_industry_share": 0.658051689860835,
+ "complete_for_industry": 326,
+ "complete_for_industry_share": 0.6481113320079522,
  "by_sector": {
   "Communication Services": {
    "companies": 22,
-   "complete": 8,
-   "share": 0.36363636363636365
+   "complete": 6,
+   "share": 0.2727272727272727
   },
   "Consumer Discretionary": {
    "companies": 48,
@@ -20,8 +20,8 @@
   },
   "Energy": {
    "companies": 21,
-   "complete": 9,
-   "share": 0.42857142857142855
+   "complete": 6,
+   "share": 0.2857142857142857
   },
   "Financials": {
    "companies": 77,
@@ -35,8 +35,8 @@
   },
   "Industrials": {
    "companies": 83,
-   "complete": 63,
-   "share": 0.7590361445783133
+   "complete": 58,
+   "share": 0.6987951807228916
   },
   "Information Technology": {
    "companies": 76,
@@ -50,17 +50,17 @@
   },
   "Real Estate": {
    "companies": 30,
-   "complete": 14,
-   "share": 0.4666666666666667
+   "complete": 21,
+   "share": 0.7
   },
   "Utilities": {
    "companies": 30,
-   "complete": 9,
-   "share": 0.3
+   "complete": 7,
+   "share": 0.23333333333333334
   }
  },
- "complete": 262,
- "complete_share": 0.5208747514910537,
+ "complete": 255,
+ "complete_share": 0.5069582504970179,
  "non_financial": 406,
  "non_financial_complete": 255,
  "non_financial_complete_share": 0.6280788177339901,
@@ -76,10 +76,10 @@
   },
   "gross_margin": {
    "label": "Gross margin",
-   "count": 312,
-   "share": 0.6202783300198808,
-   "applies": 406,
-   "share_where_applies": 0.7684729064039408
+   "count": 301,
+   "share": 0.5984095427435387,
+   "applies": 398,
+   "share_where_applies": 0.7562814070351759
   },
   "operating_margin": {
    "label": "Operating margin",
@@ -455,15 +455,8 @@
   }
  ],
  "gross_margin_not_standard": {
-  "Air Freight & Logistics": 0.0,
-  "Diversified Telecommunication Services": 0.0,
-  "Energy Equipment & Services": 0.0,
-  "Gas Utilities": 0.0,
   "Ground Transportation": 0.143,
-  "Industrial REITs": 0.0,
-  "Passenger Airlines": 0.0,
-  "Retail REITs": 0.0,
-  "Water Utilities": 0.0
+  "REITs (all)": 0.393
  },
  "class_eps": [
   "BKR (Class A)",
@@ -474,7 +467,7 @@
   "V (Class A)"
  ],
  "unmapped_sub_industries": [],
- "built": "2026-12-21T00:17:53Z",
+ "built": "2026-12-21T01:13:08Z",
  "errors": [],
  "kept_previous": [],
  "metric_list": [
