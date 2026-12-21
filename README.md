@@ -28,6 +28,7 @@ Standard-library Python only.
 | `gics.json` | GICS sub-industry to industry map (the constituents list has only sector and sub-industry); the build lists any sub-industry missing from it |
 | `former_ciks.json` | Earlier CIKs for companies that changed registrant (ExxonMobil moved to a new holding company in July 2026) |
 | `site/index.html` | The whole front end; it reads `site/data/*.json` |
+| `site/rivals.json` | Hand-picked rival pairs (MAR/HLT, KO/PEP, ...) offered first in the compare dialog; edit freely, tickers must be in `universe.csv` |
 | `tests/` | Offline tests with synthetic filings |
 
 ```
@@ -70,12 +71,18 @@ python -m http.server -d site 8000                                     # then op
 - **Sources.** Click any value (table, chart bar or peer table) to see its XBRL tag or formula, the period, any rejected value or debt components, the 10-K or 10-Q for that period, and links to the SEC's raw data for each tag.
 - **CSV.** Company and comparison pages download every period and metric with its value, label, source, the reason for any gap and any data-check warning. The screener downloads its results.
 - **Compare.** Two companies side by side. Fiscal years pair by order, latest with latest; quarters pair when they end within 46 days. Headers show each company's actual period.
+- **Compare dialog.** "Compare…" opens a dialog with suggestions before any typing: rivals from `site/rivals.json`, then the company's peers ordered by closeness in latest-year revenue, then recently viewed. While comparing, a bar offers Swap, Change peer and Remove comparison, and a side-by-side table shows each company's latest period for every metric, with a group and text filter and the difference.
+- **Search.** The main box and the compare dialog rank the same way: exact ticker, ticker prefix, name prefix, then name contains. A leading `$` is ignored. Arrow keys move, Enter opens, Escape closes. Before typing, the main box offers the watchlist and recently viewed.
+- **YoY badge and history.** The headline value carries its change against the same period a year earlier (points for margins and returns, x for multiples, % otherwise). The financial history toggles between all periods and the latest period against a year earlier, with a change column.
+- **Watchlist and recently viewed.** The bookmark button saves a company; the last ten pages viewed are kept too. Both live in this browser's localStorage (`erl.watch`, `erl.recent`) and show on the home page.
 - **Home.** Search first, then the preset screens, example comparisons and the latest earnings releases (8-K Item 2.02) across the index. Coverage and method notes are on `#/about`.
 - **Screener.** Sector, revenue size, revenue growth, operating margin, operating margin change, ROIC, net debt / EBITDA (at most), interest coverage, FCF margin and positive free cash flow. Presets: Profitable growth (growth 10%+, margin up 0.1 points or more, positive FCF), High quality (ROIC 15%+, positive FCF), Conservative balance sheet (net debt / EBITDA at most 2x, coverage 5x+), Cash generators (FCF margin 15%+). Not-meaningful values count as missing and are named as such. Data from `site/data/screen.json` (latest fiscal year against the one before, 330 to 400 days apart). Tickers missing a value that an active filter needs are counted apart from those that fail a filter, and can be listed with what is missing. A ticker that fails one filter counts as not meeting the criteria even if another value is missing.
 
 ## Automatic updates
 
 `.github/workflows/refresh.yml` runs every Monday at 11:23 UTC and on demand: it runs the tests, rebuilds the data from SEC, commits `site/data/` and publishes the site to GitHub Pages. A push that changes the page or code republishes without a refresh.
+
+`.github/workflows/daily.yml` runs a light check every day at 22:41 UTC (`python build.py --light`): it reads each company's SEC submissions list and rebuilds only companies with a 10-K, 10-Q or earnings 8-K (Item 2.02) the published record does not have yet; everyone else keeps the published record. It commits and republishes only when a company changed. `summary.json` records `refresh` (`full` or `light`) and, for a light run, the tickers rebuilt.
 
 One-time setup:
 

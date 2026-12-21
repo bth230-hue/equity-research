@@ -1,0 +1,12 @@
+{
+  "_note": "Head-to-head rivals offered first when comparing. Edit freely: each pair works both ways, and a ticker can appear in several pairs. Tickers not in the S&P 500 list are ignored.",
+  "pairs": [
+    ["MAR", "HLT"], ["AAPL", "MSFT"], ["NVDA", "AMD"], ["KO", "PEP"], ["V", "MA"], ["HD", "LOW"], ["UPS", "FDX"],
+    ["JPM", "BAC"], ["GS", "MS"], ["WMT", "COST"], ["WMT", "TGT"], ["AMZN", "WMT"], ["XOM", "CVX"], ["CAT", "DE"],
+    ["GOOGL", "META"], ["MSFT", "GOOGL"], ["AMD", "INTC"], ["QCOM", "AVGO"], ["PG", "CL"], ["UNH", "ELV"],
+    ["PFE", "MRK"], ["LLY", "MRK"], ["LMT", "NOC"], ["RTX", "GD"], ["T", "VZ"], ["NFLX", "DIS"], ["CMCSA", "CHTR"],
+    ["DAL", "UAL"], ["MO", "PM"], ["TMO", "DHR"], ["ABT", "MDT"], ["MCD", "YUM"], ["SBUX", "CMG"], ["NKE", "LULU"],
+    ["ORCL", "CRM"], ["ADBE", "CRM"], ["BKNG", "EXPE"], ["UNP", "CSX"], ["CSX", "NSC"], ["SPGI", "MCO"],
+    ["ICE", "CME"], ["SCHW", "IBKR"], ["F", "GM"], ["TSLA", "GM"], ["DUK", "SO"], ["NEE", "DUK"], ["MMM", "HON"]
+  ]
+}

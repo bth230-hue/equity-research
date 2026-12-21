@@ -77,7 +77,25 @@ table.flagnums{font-size:13px;width:auto}table.flagnums th,table.flagnums td{pad
 .presets .btn[aria-pressed=true]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
 .presets{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 12px}.chips{display:flex;flex-wrap:wrap;gap:8px}
 .releases{list-style:none;padding:0;margin:0}.releases li{display:grid;grid-template-columns:96px 64px 1fr;gap:8px;padding:6px 0;border-top:1px solid var(--rule);font-size:14px}
-.miss{margin-top:14px}.miss summary{cursor:pointer;font-weight:600}
+.miss{margin-top:14px}
+.mine{display:grid;grid-template-columns:1fr 1fr;gap:16px}.mine h2{font-size:17px}@media(max-width:900px){.mine{grid-template-columns:1fr}}
+.mychip .dim{font-weight:400}.linkbtn{background:none;border:0;color:var(--sea);cursor:pointer;font-size:13px;text-decoration:underline}
+.yoy{display:inline-block;font-size:13px;font-weight:600;letter-spacing:0;margin-left:10px;padding:2px 8px;border-radius:999px;background:var(--mist);color:var(--ink);vertical-align:middle}
+.tblbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}.tblbar h2{margin:0}
+td.chg{font-weight:600}
+.picks{max-height:360px;overflow:auto}.picks[hidden]{display:none}
+.pick{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:10px;padding:8px 10px;border-radius:6px;cursor:pointer;align-items:baseline}
+.pick[aria-selected=true]{background:var(--mist)}.pick b{font-weight:700}.pick .dim{font-size:12px;text-align:right}
+.pickhead{font:bold 11px/1.4 -apple-system,sans-serif;letter-spacing:1px;text-transform:uppercase;color:var(--muted);padding:10px 10px 4px}
+.pickempty{padding:8px 10px}
+#cmpdlg{border:1px solid var(--rule);border-radius:12px;padding:18px;width:min(560px,94vw);background:var(--surface);color:var(--ink)}
+#cmpdlg::backdrop{background:#0a141899}
+#cmpdlg .dlghead{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}#cmpdlg h2{margin:0;font-size:19px}
+#cmpdlg input{width:100%;box-sizing:border-box;margin-bottom:6px}
+#cmpdlg .x{background:none;border:0;font-size:24px;cursor:pointer;color:var(--ink)}
+.cmpbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--mist);border-radius:8px;padding:10px 12px;margin:0 0 16px}.cmpbar b{margin-right:auto}
+.btn.watch[aria-pressed=true]{border-color:var(--sea);color:var(--sea)}
+.sxs-controls{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:10px}.miss summary{cursor:pointer;font-weight:600}
 td[title]{cursor:help}
 .peers-list{font-size:13px;color:var(--muted);margin-top:10px;white-space:normal}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px}
@@ -144,11 +162,14 @@ footer{padding:14px 0 28px;color:var(--muted);font-size:12px}
 <main id="app"><p class="top dim">Loading…</p></main>
 <footer id="foot"></footer>
 <div class="tip" id="tip" hidden></div>
+<dialog id="cmpdlg" aria-labelledby="cmpTitle"><div class="dlghead"><h2 id="cmpTitle">Compare</h2><button class="x" type="button" aria-label="Close">×</button></div>
+ <div class="search"><input id="cmpq" type="search" role="combobox" aria-expanded="true" aria-controls="cmplist" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Ticker or company name"></div>
+ <div id="cmplist" role="listbox" aria-label="Companies" class="picks"></div></dialog>
 <aside id="srcpanel" hidden role="dialog" aria-labelledby="srcTitle"><button class="x" aria-label="Close source">×</button><div id="srcBody"></div></aside>
 <script>
 "use strict";
 const BANK_MONITOR = "https://bth230-hue.github.io/regional-bank-monitor/";
-const state = {index: null, summary: null, metrics: [], cache: {}, freq: "annual", metric: "revenue"};
+const state = {index: null, summary: null, metrics: [], cache: {}, freq: "annual", metric: "revenue", rivals: {}, history: "all"};
 const app = document.getElementById("app");
 const tip = document.getElementById("tip");
 const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
@@ -186,6 +207,11 @@ async function boot(){
   try {
     [state.index, state.summary] = await Promise.all([getJSON("data/index.json"), getJSON("data/summary.json")]);
     state.metrics = state.summary.metric_list;
+    state.byT = new Map(state.index.map(c => [c.t, c]));
+    getJSON("data/screen.json").then(x => { state.screen = state.screen || x; }).catch(() => {});
+    getJSON("rivals.json").then(r => {
+      (r.pairs || []).forEach(([a, b]) => [[a, b], [b, a]].forEach(([x, y]) => { (state.rivals[x] = state.rivals[x] || []).includes(y) || state.rivals[x].push(y); }));
+    }).catch(() => {});
   } catch (e) {
     app.innerHTML = '<p class="top">The data has not been built yet. Run <code>python build.py</code> or the weekly workflow.</p>';
     return;
@@ -209,9 +235,11 @@ function setParams(updates){
 function readView(q){
   if (q.get("f") === "quarterly" || q.get("f") === "annual") state.freq = q.get("f");
   if (q.get("m") && state.metrics.some(m => m.key === q.get("m"))) state.metric = q.get("m");
+  state.history = q.get("h") === "latest" ? "latest" : "all";
 }
 function route(){
   hideTip(); closeSource();
+  const dlg = document.getElementById("cmpdlg"); if (dlg.open) dlg.close();
   const {path, q} = hashParts();
   readView(q);
   const vs = path.match(/^([A-Za-z0-9.\-]+)\/vs\/([A-Za-z0-9.\-]+)$/);
@@ -226,30 +254,147 @@ async function loadCompany(t){
 }
 
 // ---------------- home ----------------
+// ---------------- saved lists (this browser only) ----------------
+const store = {
+  get(k){ try { return JSON.parse(localStorage.getItem("erl." + k)) || []; } catch (e) { return []; } },
+  set(k, v){ try { localStorage.setItem("erl." + k, JSON.stringify(v)); } catch (e) {} },
+};
+function remember(t){ store.set("recent", [t, ...store.get("recent").filter(x => x !== t)].slice(0, 10)); }
+const known = t => state.byT && state.byT.has(t);
+
+// ---------------- company picker (main search and compare) ----------------
+// Before typing, the list shows sections of suggestions. Typing searches every company:
+// exact ticker first, then ticker prefix, then name prefix, then name contains; within a rank,
+// suggested companies come first. A leading $ is ignored.
+function rankFor(query){
+  const s = query.trim().replace(/^\$+/, "").toUpperCase();
+  if (!s) return null;
+  return c => c.t === s ? 0 : c.t.startsWith(s) ? 1 : c.n.toUpperCase().startsWith(s) ? 2 : c.n.toUpperCase().includes(s) ? 3 : 9;
+}
+function searchHits(query, exclude, suggested){
+  const score = rankFor(query);
+  if (!score) return [];
+  const pref = new Set(suggested || []);
+  return state.index.filter(c => c.t !== exclude).map(c => [score(c), c]).filter(x => x[0] < 9)
+    .sort((a, b) => a[0] - b[0] || (pref.has(b[1].t) - pref.has(a[1].t)) || a[1].t.localeCompare(b[1].t)).slice(0, 15).map(x => x[1]);
+}
+function wirePicker(input, list, opts){
+  // opts: sections() -> [{title, items: [ticker]}], choose(ticker), exclude
+  let pos = 0, items = [];
+  const id = list.id;
+  const render = () => {
+    const typed = input.value.trim().replace(/^\$+/, "");
+    let html = "";
+    items = [];
+    if (typed) {
+      const secs = opts.sections ? opts.sections() : [];
+      items = searchHits(input.value, opts.exclude, secs.flatMap(x => x.items));
+      html = items.length ? items.map((c, i) => opt(c, i)).join("") : '<p class="dim pickempty">No S&amp;P 500 company matches.</p>';
+    } else {
+      const secs = (opts.sections ? opts.sections() : []).map(x => ({title: x.title, items: x.items.filter(known).filter(t => t !== opts.exclude)})).filter(x => x.items.length);
+      const seen = new Set();
+      secs.forEach(x => {
+        const fresh = x.items.filter(t => !seen.has(t) && seen.add(t));
+        if (!fresh.length) return;
+        html += `<div class="pickhead" role="presentation">${esc(x.title)}</div>`;
+        fresh.forEach(t => { html += opt(state.byT.get(t), items.length, x.note && x.note(t)); items.push(state.byT.get(t)); });
+      });
+      if (!items.length && opts.emptyHint) html = `<p class="dim pickempty">${esc(opts.emptyHint)}</p>`;
+    }
+    pos = Math.min(pos, Math.max(items.length - 1, 0));
+    list.innerHTML = html;
+    list.hidden = !html;
+    input.setAttribute("aria-expanded", String(!!items.length));
+    mark();
+    list.querySelectorAll("[data-i]").forEach(el => el.addEventListener("mousedown", e => { e.preventDefault(); pick(+el.dataset.i); }));
+  };
+  const opt = (c, i, note) => `<div role="option" id="${id}-${i}" data-i="${i}" aria-selected="false" class="pick"><b>${esc(c.t)}</b><span>${esc(c.n)}</span><span class="dim">${esc(note || c.s || "")}</span></div>`;
+  const mark = () => {
+    list.querySelectorAll("[data-i]").forEach(el => el.setAttribute("aria-selected", String(+el.dataset.i === pos)));
+    const el = document.getElementById(`${id}-${pos}`);
+    if (el && items.length) { input.setAttribute("aria-activedescendant", el.id); el.scrollIntoView({block: "nearest"}); }
+    else input.removeAttribute("aria-activedescendant");
+  };
+  const pick = i => { const c = items[i]; if (c) opts.choose(c.t); };
+  input.addEventListener("input", () => { pos = 0; render(); });
+  input.addEventListener("focus", render);
+  if (opts.closeOnBlur) input.addEventListener("blur", () => setTimeout(() => { list.hidden = true; input.setAttribute("aria-expanded", "false"); }, 150));
+  input.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!items.length) return;
+      e.preventDefault();
+      if (list.hidden) { render(); return; }
+      pos = (pos + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length; mark();
+    } else if (e.key === "Enter") {
+      if (items[pos]) { e.preventDefault(); pick(pos); }
+    } else if (e.key === "Escape" && opts.closeOnBlur && !list.hidden) {
+      e.preventDefault(); list.hidden = true; input.setAttribute("aria-expanded", "false");
+    }
+  });
+  return {render};
+}
 function searchBox(autofocus){
   return `<div class="search" role="search">
     <label class="caps" for="q">Find a company</label>
-    <input id="q" type="search" placeholder="Ticker or company name, e.g. AAPL or Costco" autocomplete="off" ${autofocus?"autofocus":""} aria-controls="results" aria-autocomplete="list">
-    <ul class="results" id="results" role="listbox"></ul></div>`;
+    <input id="q" type="search" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" spellcheck="false" placeholder="Ticker or company name, e.g. AAPL, $NVDA or Costco" autocomplete="off" ${autofocus?"autofocus":""}>
+    <div class="results picks" id="results" role="listbox" aria-label="Companies" hidden></div></div>`;
 }
-function wireSearch(qid = "q", lid = "results", hrefOf = t => "#/" + t, exclude = null){
-  const q = document.getElementById(qid), list = document.getElementById(lid);
-  let sel = 0, hits = [];
-  const draw = () => {
-    const s = q.value.trim().toLowerCase();
-    if (!s) { list.innerHTML = ""; hits = []; return; }
-    const score = c => c.t.toLowerCase() === s ? 0 : c.t.toLowerCase().startsWith(s) ? 1 : c.n.toLowerCase().startsWith(s) ? 2 : c.n.toLowerCase().includes(s) ? 3 : 9;
-    hits = state.index.filter(c => c.t !== exclude).map(c => [score(c), c]).filter(x => x[0] < 9).sort((a,b) => a[0]-b[0] || a[1].t.localeCompare(b[1].t)).slice(0, 12).map(x => x[1]);
-    sel = Math.min(sel, Math.max(hits.length-1, 0));
-    list.innerHTML = hits.length ? hits.map((c,i) => `<li><a role="option" href="${esc(hrefOf(c.t))}" aria-selected="${i===sel}"><b>${esc(c.t)}</b>${esc(c.n)}<span class="dim">${esc(c.s)}</span></a></li>`).join("") : '<li><a aria-disabled="true"><span class="dim">No S&amp;P 500 company matches.</span></a></li>';
-  };
-  q.addEventListener("input", () => { sel = 0; draw(); });
-  q.addEventListener("keydown", e => {
-    if (e.key === "ArrowDown") { sel = Math.min(sel+1, hits.length-1); draw(); e.preventDefault(); }
-    else if (e.key === "ArrowUp") { sel = Math.max(sel-1, 0); draw(); e.preventDefault(); }
-    else if (e.key === "Enter" && hits[sel]) { location.hash = hrefOf(hits[sel].t); }
+function wireSearch(){
+  const q = document.getElementById("q");
+  const picker = wirePicker(q, document.getElementById("results"), {
+    sections: () => [{title: "Watchlist", items: store.get("watch")}, {title: "Recently viewed", items: store.get("recent")}],
+    choose: t => { location.hash = "#/" + t; },
+    closeOnBlur: true,
   });
+  if (document.activeElement === q) picker.render();
 }
+
+// Suggestions for comparing with `c`: rivals, then peers closest in revenue, then recently viewed.
+const BOOKMARK = on => `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" style="vertical-align:-2px;margin-right:5px"><path d="M6 3h12v18l-6-4-6 4z" fill="${on ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
+function watchButton(t){
+  const on = store.get("watch").includes(t);
+  return `<button class="btn watch" data-watch="${esc(t)}" aria-pressed="${on}">${BOOKMARK(on)}${on ? "On watchlist" : "Add to watchlist"}</button>`;
+}
+function wireWatch(t){
+  document.querySelectorAll(`[data-watch="${t}"]`).forEach(b => b.addEventListener("click", () => {
+    const w = store.get("watch"), on = !w.includes(t);
+    store.set("watch", on ? [t, ...w] : w.filter(x => x !== t));
+    b.outerHTML = watchButton(t);
+    wireWatch(t);
+  }));
+}
+
+function compareSections(c){
+  const rev = t => { const r = (state.screen || []).find(x => x.t === t); return r && r.rev > 0 ? r.rev : null; };
+  const own = rev(c.ticker);
+  const peers = ((c.peers || {}).tickers || []).map(x => x.ticker).filter(t => !(c.share_classes || []).includes(t))
+    .map(t => [t, own && rev(t) ? Math.abs(Math.log(rev(t) / own)) : Infinity]).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).map(x => x[0]);
+  const revNote = t => rev(t) ? "revenue " + money(rev(t)) : "";
+  return [
+    {title: "Rivals", items: state.rivals[c.ticker] || []},
+    {title: "Peers, closest in revenue first", items: peers, note: revNote},
+    {title: "Recently viewed", items: store.get("recent").filter(t => t !== c.ticker)},
+  ];
+}
+let cmpPicker = null;
+function openCompare(c, freq, metric, current){
+  const dlg = document.getElementById("cmpdlg"), q = document.getElementById("cmpq");
+  document.getElementById("cmpTitle").textContent = current ? `Change the company compared with ${c.ticker}` : `Compare ${c.ticker} with…`;
+  q.value = "";
+  const list = document.getElementById("cmplist");
+  const fresh = list.cloneNode(false); list.replaceWith(fresh);
+  const q2 = q.cloneNode(true); q.replaceWith(q2);
+  cmpPicker = wirePicker(q2, fresh, {
+    sections: () => compareSections(c), exclude: c.ticker,
+    choose: t => { dlg.close(); location.hash = `#/${c.ticker}/vs/${t}?f=${freq}&m=${metric}`; },
+    emptyHint: "Type a ticker or company name.",
+  });
+  dlg.showModal();
+  q2.focus();
+  cmpPicker.render();
+}
+document.querySelector("#cmpdlg .x").addEventListener("click", () => document.getElementById("cmpdlg").close());
+document.getElementById("cmpdlg").addEventListener("click", e => { if (e.target.id === "cmpdlg") e.target.close(); });
 
 const PRESETS = [
   {id: "growth", label: "Profitable growth", what: "Revenue growth of 10% or more, operating margin up at least 0.1 points, positive free cash flow", q: {g: "10", dm: "0.1", fcf: "1"}},
@@ -260,6 +405,14 @@ const PRESETS = [
 const presetHref = p => "#/screen?" + new URLSearchParams(Object.assign({preset: p.id}, p.q)).toString();
 const EXAMPLES = [["KO","PEP"],["HD","LOW"],["V","MA"],["MSFT","GOOGL"],["XOM","CVX"],["CAT","DE"]];
 
+// Watchlist and recently viewed, saved in this browser only.
+function mine(){
+  const chip = t => { const c = state.byT.get(t); return `<a class="btn mychip" href="#/${esc(t)}"><b>${esc(t)}</b> <span class="dim">${esc(c.n)}</span></a>`; };
+  const watch = store.get("watch").filter(known), recent = store.get("recent").filter(known);
+  const col = (title, list, empty, clear) => `<div><h2>${title}${list.length && clear ? ` <button class="linkbtn" data-clear="${clear}">Clear</button>` : ""}</h2>${list.length ? `<div class="chips">${list.map(chip).join("")}</div>` : `<p class="dim">${empty}</p>`}</div>`;
+  return `<section class="panel mine">${col("Watchlist", watch, "Use “Add to watchlist” on a company page to keep it here.", "")}${col("Recently viewed", recent, "Companies you open appear here.", "recent")}<p class="dim" style="grid-column:1/-1;margin:0">Saved in this browser only.</p></section>`;
+}
+
 function showHome(){
   document.title = "Equity Research Lookup | S&P 500 fundamentals from SEC filings";
   const s = state.summary;
@@ -269,6 +422,7 @@ function showHome(){
   app.innerHTML = `<div class="top"><span class="caps">S&amp;P 500 · SEC XBRL filings</span><h1>Equity Research Lookup</h1>
     <p class="dim">Up to five fiscal years and eight quarters of fundamentals for ${tickersText(s)}, compared with industry peers. Refreshed weekly from SEC EDGAR. <a href="#/about">About &amp; methodology</a></p></div>
     <div class="panel">${searchBox(true)}</div>
+    ${mine()}
     <div class="grid">
      <section class="panel"><h2>Screens</h2>
       <p class="dim">One click opens the screener with the filters set; adjust them from there.</p>
@@ -282,6 +436,7 @@ function showHome(){
      </section>
     </div>`;
   wireSearch();
+  document.querySelectorAll("[data-clear]").forEach(b => b.addEventListener("click", () => { store.set(b.dataset.clear, []); showHome(); }));
 }
 
 function showAbout(){
@@ -330,7 +485,8 @@ async function showCompany(t){
     <h1>${esc(c.name)} <span class="dim" style="font:600 20px/1 -apple-system,sans-serif">${esc(c.ticker)}</span></h1>
     <p class="dim">SIC ${esc(c.sic)} ${esc(c.sic_description)}${c.fiscal_year_end?` · fiscal year ends ${MONTHS[+c.fiscal_year_end.slice(0,2)-1]} ${+c.fiscal_year_end.slice(2)}`:""} · <a href="${esc(c.edgar)}">EDGAR filings</a> · <a href="#/">New search</a></p>
     <div class="actions">
-      <div class="cmp"><input id="cq" type="search" placeholder="Compare with… ticker or name" autocomplete="off" aria-label="Compare with another company" aria-controls="cres"><ul class="results" id="cres" role="listbox"></ul></div>
+      <button class="btn" id="cmpbtn" aria-haspopup="dialog">Compare…</button>
+      ${watchButton(c.ticker)}
       <button class="btn" id="csv">Download CSV with sources</button>
       <button class="btn" id="copy">Copy link</button>
     </div>
@@ -349,7 +505,7 @@ async function showCompany(t){
     <section class="panel note" id="note"></section>
    </div>
    <section class="panel" id="flags"></section>
-   <section class="panel"><h2 id="tblHead"></h2><div class="scroller" id="table"></div></section>
+   <section class="panel"><div class="tblbar"><h2 id="tblHead"></h2><div class="toggle" role="group" aria-label="History columns" id="histToggle"><button data-h="all">All periods</button><button data-h="latest">Latest vs prior</button></div></div><div class="scroller" id="table"></div></section>
    <section class="panel" id="peers"></section>
    <div class="grid" style="margin-bottom:16px">
     <section class="panel" id="credit"></section>
@@ -358,8 +514,11 @@ async function showCompany(t){
   const sel = document.getElementById("metric");
   sel.value = state.metric;
   sel.addEventListener("change", () => { state.metric = sel.value; setParams({m: state.metric}); drawChart(c); drawNote(c); });
-  document.querySelectorAll(".toggle button").forEach(b => b.addEventListener("click", () => { state.freq = b.dataset.f; setParams({f: state.freq}); drawChart(c); drawTable(c); drawNote(c); drawFlags(c); }));
-  wireSearch("cq", "cres", u => `#/${c.ticker}/vs/${u}?f=${state.freq}&m=${state.metric}`, c.ticker);
+  document.querySelectorAll(".toggle button[data-f]").forEach(b => b.addEventListener("click", () => { state.freq = b.dataset.f; setParams({f: state.freq}); drawChart(c); drawTable(c); drawNote(c); drawFlags(c); }));
+  document.getElementById("cmpbtn").addEventListener("click", () => openCompare(c, state.freq, state.metric));
+  document.querySelectorAll("#histToggle button").forEach(b => b.addEventListener("click", () => { state.history = b.dataset.h; setParams({h: state.history === "latest" ? "latest" : ""}); drawTable(c); }));
+  wireWatch(c.ticker);
+  remember(c.ticker);
   document.getElementById("csv").addEventListener("click", () => downloadCSV(`${c.ticker}-sec-fundamentals.csv`, csvRows([c])));
   wireCopy();
   document.getElementById("table").addEventListener("click", e => sourceFromCell(e, c));
@@ -381,8 +540,39 @@ function lagNote(c){
   return `<div class="banner">The SEC's XBRL data for ${esc(c.name)} runs through ${esc(mon(q))}, but its filings cover periods through ${esc(mon(filed))}. Newer figures will appear once the SEC processes them; the filings are linked below.</div>`;
 }
 
+// The row about a year before row i (annual: the fiscal year before; quarterly: the same quarter).
+function yearAgo(rows, i, freq){
+  const end = new Date(rows[i].end);
+  for (let j = i - 1; j >= 0; j--) {
+    const gap = (end - new Date(rows[j].end)) / 864e5;
+    if (gap >= (freq === "annual" ? 330 : 340) && gap <= (freq === "annual" ? 400 : 390)) return j;
+    if (gap > 400) break;
+  }
+  return -1;
+}
+// Change between two cells: % for amounts, points for percentages, x for multiples.
+function changeOf(a, b, kind){
+  if (!a || !b || a.v === null || a.v === undefined || b.v === null || b.v === undefined) return null;
+  if (kind === "pct") return {d: a.v - b.v, text: ((a.v - b.v) >= 0 ? "+" : "−") + Math.abs((a.v - b.v) * 100).toFixed(1) + " pts"};
+  if (kind === "x") return {d: a.v - b.v, text: ((a.v - b.v) >= 0 ? "+" : "−") + Math.abs(a.v - b.v).toFixed(1) + "x"};
+  if (b.v <= 0 || a.v < 0) return {d: a.v - b.v, text: "n/m", why: "not meaningful: the earlier value is zero or negative"};
+  const g = a.v / b.v - 1;
+  return {d: g, text: (g >= 0 ? "+" : "−") + Math.abs(g * 100).toFixed(1) + "%"};
+}
+function yoyBadge(rows, freq, key, kind){
+  if (!rows.length) return "";
+  const i = rows.length - 1, j = yearAgo(rows, i, freq);
+  if (j < 0) return "";
+  const ch = changeOf(rows[i].metrics[key], rows[j].metrics[key], kind);
+  if (!ch) return "";
+  const prev = rows[j].metrics[key];
+  const dir = ch.text === "n/m" ? "" : ch.d > 0 ? "▲ " : ch.d < 0 ? "▼ " : "";
+  const what = `${ch.text} vs ${periodLabel(rows[j], freq)} (${fmt(prev.v, kind)})${ch.why ? "; " + ch.why : ""}`;
+  return `<span class="yoy" title="${esc(what)}" aria-label="Year-on-year change: ${esc(what)}">${dir}${esc(ch.text)} YoY</span>`;
+}
+
 function drawChart(c){
-  document.querySelectorAll(".toggle button").forEach(b => b.setAttribute("aria-pressed", b.dataset.f === state.freq));
+  document.querySelectorAll(".toggle button[data-f]").forEach(b => b.setAttribute("aria-pressed", b.dataset.f === state.freq));
   const key = state.metric, kind = kindOf(key), rows = rowsFor(c, state.freq);
   const cells = rows.map(r => r.metrics[key] || {v:null, why:"not reported"});
   const vals = cells.map(x => x.v).filter(v => v !== null);
@@ -390,7 +580,7 @@ function drawChart(c){
   const ttm = state.freq === "quarterly" && isTTM(key) ? " · trailing four quarters" : "";
   const shownLabel = last && last.label ? last.label : labelOf(key);
   document.getElementById("chartHead").innerHTML = `<span class="caps">${esc(shownLabel)}${ttm}</span>
-    <p style="font-size:28px;font-weight:650;letter-spacing:-.6px;margin:4px 0 2px">${last && last.v !== null ? esc(fmt(last.v, kind)) : '<span class="dim" style="font-size:16px;font-style:italic">' + esc(last ? last.why : "not reported") + '</span>'}</p>
+    <p style="font-size:28px;font-weight:650;letter-spacing:-.6px;margin:4px 0 2px">${last && last.v !== null ? esc(fmt(last.v, kind)) + yoyBadge(rows, state.freq, key, kind) : '<span class="dim" style="font-size:16px;font-style:italic">' + esc(last ? last.why : "not reported") + '</span>'}</p>
     <p class="dim" style="margin-bottom:8px">${rows.length ? esc(periodLabel(rows[rows.length-1], state.freq)) : "No periods"}${last && last.src ? " · " + esc(last.src) : ""}</p>${last && last.flag ? `<p class="warn">Check: ${esc(last.flag)}</p>` : ""}`;
   const el = document.getElementById("chart");
   if (!rows.length) { el.innerHTML = '<p class="empty">No periods reported.</p>'; return; }
@@ -456,12 +646,24 @@ function cellHTML(cell, kind, ref){
 }
 
 function drawTable(c){
-  const rows = rowsFor(c, state.freq);
-  document.getElementById("tblHead").textContent = historyHead(rows.length, state.freq);
+  const all = rowsFor(c, state.freq);
+  document.querySelectorAll("#histToggle button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.h === state.history)));
   const el = document.getElementById("table");
-  if (!rows.length) { el.innerHTML = '<p class="empty">No periods reported.</p>'; return; }
-  let h = `<table><thead><tr><th>Metric</th>${rows.map(r => `<th>${esc(periodLabel(r, state.freq))}</th>`).join("")}</tr></thead><tbody>`;
-  state.metrics.forEach(m => { h += `<tr><th>${esc(m.label)}${state.freq==="quarterly" && isTTM(m.key) ? ' <small>TTM</small>' : ""}${m.hint ? `<br><small class="dim" style="font-weight:400;white-space:normal">${esc(m.hint)}</small>` : ""}</th>${rows.map((r, i) => cellHTML(r.metrics[m.key], m.kind, `${state.freq}|${i}|${m.key}`)).join("")}</tr>`; });
+  if (!all.length) { document.getElementById("tblHead").textContent = historyHead(0, state.freq); el.innerHTML = '<p class="empty">No periods reported.</p>'; return; }
+  const last = all.length - 1, prior = yearAgo(all, last, state.freq);
+  const latest = state.history === "latest";
+  // Latest vs prior: the latest period, the same period a year earlier, and the change.
+  const idx = latest ? (prior >= 0 ? [prior, last] : [last]) : all.map((_, i) => i);
+  document.getElementById("tblHead").textContent = latest
+    ? `Latest ${state.freq === "annual" ? "fiscal year" : "quarter"} vs a year earlier`
+    : historyHead(all.length, state.freq);
+  const rowLabel = m => `<th>${esc(m.label)}${state.freq==="quarterly" && isTTM(m.key) ? ' <small>TTM</small>' : ""}${m.hint ? `<br><small class="dim" style="font-weight:400;white-space:normal">${esc(m.hint)}</small>` : ""}</th>`;
+  let h = `<table><thead><tr><th>Metric</th>${idx.map(i => `<th>${esc(periodLabel(all[i], state.freq))}</th>`).join("")}${latest && prior >= 0 ? "<th>Change</th>" : ""}</tr></thead><tbody>`;
+  state.metrics.forEach(m => {
+    const ch = latest && prior >= 0 ? changeOf(all[last].metrics[m.key], all[prior].metrics[m.key], m.kind) : null;
+    h += `<tr>${rowLabel(m)}${idx.map(i => cellHTML(all[i].metrics[m.key], m.kind, `${state.freq}|${i}|${m.key}`)).join("")}${latest && prior >= 0 ? `<td class="chg"${ch && ch.why ? ` title="${esc(ch.why)}"` : ""}>${ch ? esc(ch.text) : '<span class="dim">–</span>'}</td>` : ""}</tr>`;
+  });
+  if (latest && prior < 0) h += `<tr><td colspan="2" class="dim" style="text-align:left">No period a year before the latest one is reported.</td></tr>`;
   const odd = state.freq === "quarterly" ? (c.quarter_outliers || []).filter(o => o.derived) : [];
   const oddNote = odd.length ? `<div class="banner" style="margin:10px 0 0">${odd.map(o => `${esc(labelOf(o.metric))} for ${esc(periodLabel({end: o.end}, "quarterly"))} is derived (${esc(o.src.match(/\((.*)\)/) ? o.src.match(/\((.*)\)/)[1].split(";")[0] : "from year-to-date figures")}) and is ${o.ratio}x the company's median quarter. Check it against the filing before relying on it.`).join(" ")}</div>` : "";
   const gmNote = c.gross_margin_reason ? `<p class="dim" style="margin-top:8px"><b style="color:var(--ink)">Gross margin is not standard for this industry.</b> ${esc(c.gross_margin_reason)}</p>` : "";
@@ -659,11 +861,13 @@ async function showCompare(ta, tb){
     <h1><a href="#/${esc(a.ticker)}" style="font-weight:inherit">${esc(a.name)}</a> <span class="dim" style="font:600 20px/1 -apple-system,sans-serif">vs</span> <a href="#/${esc(b.ticker)}" style="font-weight:inherit">${esc(b.name)}</a></h1>
     <p class="dim">${esc(a.ticker)}: ${esc(a.industry || a.sector)} · ${esc(b.ticker)}: ${esc(b.industry || b.sector)}. Fiscal years pair by order, latest with latest; quarters pair when they end within about six weeks. Column headers show each company's actual period.</p>
     <div class="actions">
-      <a class="btn" href="#/${esc(b.ticker)}/vs/${esc(a.ticker)}?f=${state.freq}&m=${state.metric}">Swap</a>
-      <div class="cmp"><input id="cq" type="search" placeholder="Compare ${esc(a.ticker)} with another…" autocomplete="off" aria-label="Compare with another company" aria-controls="cres"><ul class="results" id="cres" role="listbox"></ul></div>
       <button class="btn" id="csv">Download CSV with sources</button>
       <button class="btn" id="copy">Copy link</button>
     </div></div>
+    <div class="cmpbar" role="region" aria-label="Comparison"><b>Comparing ${esc(a.ticker)} with ${esc(b.ticker)}</b>
+      <a class="btn" id="swap" href="#/${esc(b.ticker)}/vs/${esc(a.ticker)}?f=${state.freq}&m=${state.metric}">Swap</a>
+      <button class="btn" id="changePeer" aria-haspopup="dialog">Change peer</button>
+      <a class="btn" id="removeCmp" href="#/${esc(a.ticker)}?f=${state.freq}&m=${state.metric}">Remove comparison</a></div>
     <section class="panel">
       <div class="controls">
         <div><label for="metric">Metric</label><select id="metric">${state.metrics.map(m => `<option value="${m.key}">${esc(m.label)}</option>`).join("")}</select></div>
@@ -672,19 +876,26 @@ async function showCompare(ta, tb){
       <div class="legend"><span><i style="background:var(--s1)"></i>${esc(a.ticker)}</span><span><i style="background:var(--s2)"></i>${esc(b.ticker)}</span></div>
       <div id="chart"></div>
     </section>
+    <section class="panel" id="sxs"></section>
     <section class="panel"><h2 id="tblHead"></h2><div class="scroller" id="table"></div></section>`;
   const sel = document.getElementById("metric");
   sel.value = state.metric;
-  const redraw = () => { document.querySelectorAll(".toggle button").forEach(x => x.setAttribute("aria-pressed", x.dataset.f === state.freq)); drawCompareChart(a, b); drawCompareTable(a, b); };
-  sel.addEventListener("change", () => { state.metric = sel.value; setParams({m: state.metric}); drawCompareChart(a, b); });
-  document.querySelectorAll(".toggle button").forEach(x => x.addEventListener("click", () => { state.freq = x.dataset.f; setParams({f: state.freq}); redraw(); }));
-  wireSearch("cq", "cres", u => `#/${a.ticker}/vs/${u}?f=${state.freq}&m=${state.metric}`, a.ticker);
+  const redraw = () => { document.querySelectorAll(".toggle button[data-f]").forEach(x => x.setAttribute("aria-pressed", x.dataset.f === state.freq)); drawCompareChart(a, b); drawSideBySide(a, b); drawCompareTable(a, b); barLinks(); };
+  sel.addEventListener("change", () => { state.metric = sel.value; setParams({m: state.metric}); drawCompareChart(a, b); barLinks(); });
+  document.querySelectorAll(".toggle button[data-f]").forEach(x => x.addEventListener("click", () => { state.freq = x.dataset.f; setParams({f: state.freq}); redraw(); }));
+  document.getElementById("changePeer").addEventListener("click", () => openCompare(a, state.freq, state.metric, b.ticker));
+  // keep the bar's links on the current view
+  const barLinks = () => { document.getElementById("swap").href = `#/${b.ticker}/vs/${a.ticker}?f=${state.freq}&m=${state.metric}`; document.getElementById("removeCmp").href = `#/${a.ticker}?f=${state.freq}&m=${state.metric}`; };
+  remember(a.ticker);
+  state.sxs = state.sxs || {group: "", text: ""};
   document.getElementById("csv").addEventListener("click", () => downloadCSV(`${a.ticker}-vs-${b.ticker}-sec-fundamentals.csv`, csvRows([a, b])));
   wireCopy();
   const tbl = document.getElementById("table");
   const pick = e => { const td = e.target.closest("td[data-ref]"); if (!td) return; e.preventDefault(); const [who, freq, i, key] = td.dataset.ref.split("|"); openSource(who === "a" ? a : b, freq, +i, key, td); };
-  tbl.addEventListener("click", pick);
-  tbl.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") pick(e); });
+  [tbl, document.getElementById("sxs")].forEach(el => {
+    el.addEventListener("click", pick);
+    el.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.closest("td[data-ref]")) pick(e); });
+  });
   redraw();
 }
 function drawCompareChart(a, b){
@@ -721,6 +932,43 @@ function drawCompareChart(a, b){
     hr.addEventListener("mousemove", e => showTip(e, `<b>${esc(labelOf(key))}</b><br>${line(a, ra)}<br>${line(b, rb)}`));
     hr.addEventListener("mouseleave", hideTip);
   });
+}
+const METRIC_GROUPS = [
+  ["growth", "Growth", ["revenue", "revenue_growth", "revenue_cagr_3y", "share_change"]],
+  ["profit", "Profitability", ["gross_margin", "operating_margin", "ebitda_margin", "net_margin", "net_income", "eps_diluted", "roic"]],
+  ["cash", "Cash flow", ["ocf", "capex", "capex_to_revenue", "fcf", "fcf_margin"]],
+  ["credit", "Balance sheet and credit", ["total_debt", "cash", "interest_expense", "net_debt_to_ebitda", "interest_coverage"]],
+];
+// Latest period of each company, metric by metric, with a filter by group or name.
+function drawSideBySide(a, b){
+  const el = document.getElementById("sxs"), freq = state.freq;
+  const ra = (a[freq] || [])[(a[freq] || []).length - 1], rb = (b[freq] || [])[(b[freq] || []).length - 1];
+  const f = state.sxs;
+  el.innerHTML = `<h2>Side by side <small class="dim" style="font-weight:400;font-size:13px">latest ${freq === "annual" ? "fiscal year" : "quarter"} of each</small></h2>
+    <div class="sxs-controls"><div><label for="sxsGroup">Show</label><select id="sxsGroup"><option value="">All metrics</option>${METRIC_GROUPS.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
+    <div><label for="sxsText">Filter metrics</label><input id="sxsText" type="search" placeholder="e.g. margin" autocomplete="off"></div></div>
+    <div class="scroller" id="sxsTable"></div>`;
+  const g = document.getElementById("sxsGroup"), t = document.getElementById("sxsText");
+  g.value = f.group; t.value = f.text;
+  const table = () => {
+    f.group = g.value; f.text = t.value;
+    const group = METRIC_GROUPS.find(x => x[0] === f.group);
+    const text = f.text.trim().toLowerCase();
+    const ms = state.metrics.filter(m => (!group || group[2].includes(m.key)) && (!text || m.label.toLowerCase().includes(text) || (m.hint || "").toLowerCase().includes(text)));
+    const diff = m => {
+      const x = ra && ra.metrics[m.key], y = rb && rb.metrics[m.key];
+      if (!x || !y || x.v === null || x.v === undefined || y.v === null || y.v === undefined) return '<span class="dim">–</span>';
+      if (m.kind === "pct") return esc(((x.v - y.v) >= 0 ? "+" : "−") + Math.abs((x.v - y.v) * 100).toFixed(1) + " pts");
+      if (m.kind === "x") return esc(((x.v - y.v) >= 0 ? "+" : "−") + Math.abs(x.v - y.v).toFixed(1) + "x");
+      return y.v > 0 && x.v >= 0 ? esc((x.v / y.v).toFixed(2) + "×") : '<span class="dim">n/m</span>';
+    };
+    const ia = (a[freq] || []).length - 1, ib = (b[freq] || []).length - 1;
+    document.getElementById("sxsTable").innerHTML = !ms.length ? '<p class="empty">No metric matches the filter.</p>' :
+      `<table><thead><tr><th>Metric</th><th><span class="legend" style="margin:0"><span><i style="background:var(--s1)"></i>${esc(a.ticker)}</span></span>${ra ? `<span class="b">${esc(periodLabel(ra, freq))}</span>` : ""}</th><th><span class="legend" style="margin:0"><span><i style="background:var(--s2)"></i>${esc(b.ticker)}</span></span>${rb ? `<span class="b">${esc(periodLabel(rb, freq))}</span>` : ""}</th><th title="Percentages: ${esc(a.ticker)} less ${esc(b.ticker)}, in points. Multiples: the difference. Amounts: ${esc(a.ticker)} as a multiple of ${esc(b.ticker)}.">${esc(a.ticker)} vs ${esc(b.ticker)}</th></tr></thead><tbody>${ms.map(m => `<tr><th>${esc(m.label)}${freq === "quarterly" && isTTM(m.key) ? " <small>TTM</small>" : ""}</th>${ra ? cellHTML(ra.metrics[m.key], m.kind, `a|${freq}|${ia}|${m.key}`) : '<td class="nr">no data</td>'}${rb ? cellHTML(rb.metrics[m.key], m.kind, `b|${freq}|${ib}|${m.key}`) : '<td class="nr">no data</td>'}<td class="chg">${diff(m)}</td></tr>`).join("")}</tbody></table>
+       <p class="dim" style="margin-top:8px">Last column: percentages as the gap in points, multiples as the difference, amounts as ${esc(a.ticker)}'s value as a multiple of ${esc(b.ticker)}'s. Click a value for its source.</p>`;
+  };
+  g.addEventListener("change", table); t.addEventListener("input", table);
+  table();
 }
 function drawCompareTable(a, b){
   const pairs = alignRows(a, b, state.freq);

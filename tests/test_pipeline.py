@@ -624,6 +624,32 @@ class Filings(unittest.TestCase):
         self.assertEqual([f["form"] for f in out], ["10-Q", "8-K Item 2.02", "10-K"])
         self.assertEqual(out[0]["url"], "https://www.sec.gov/Archives/edgar/data/1/000000000126000001/q.htm")
 
+    def test_light_check_spots_new_filings_only(self):
+        def sub(forms, items, accns):
+            n = len(forms)
+            return {"filings": {"recent": {"form": forms, "items": items, "filingDate": ["2026-11-0%d" % (i + 1) for i in range(n)],
+                                           "reportDate": ["2026-09-30"] * n, "accessionNumber": accns,
+                                           "primaryDocument": ["d.htm"] * n}}}
+        old = sub(["10-Q"], [""], ["0000000001-26-000001"])
+        prev = {"filings": build.filings(old, 1)}
+        self.assertFalse(build.has_new_filings(prev, old, 1))
+        # an 8-K that is not an earnings release does not trigger a rebuild
+        other = sub(["10-Q", "8-K"], ["", "5.07"], ["0000000001-26-000001", "0000000001-26-000002"])
+        self.assertFalse(build.has_new_filings(prev, other, 1))
+        for form, item in (("10-K", ""), ("10-Q", ""), ("8-K", "2.02,9.01")):
+            newer = sub(["10-Q", form], ["", item], ["0000000001-26-000001", "0000000001-26-000009"])
+            self.assertTrue(build.has_new_filings(prev, newer, 1), form)
+
+    def test_rivals_file_names_universe_tickers(self):
+        rivals = json.loads((ROOT / "site" / "rivals.json").read_text(encoding="utf-8"))
+        universe = {line.split(",")[0] for line in (ROOT / "universe.csv").read_text(encoding="utf-8").splitlines()[1:]}
+        self.assertTrue(rivals["pairs"])
+        for pair in rivals["pairs"]:
+            self.assertEqual(len(pair), 2)
+            self.assertNotEqual(pair[0], pair[1])
+            for t in pair:
+                self.assertIn(t, universe)
+
     def test_former_cik_filings_link_under_old_cik(self):
         new = {"filings": {"recent": {"form": ["10-Q"], "items": [""], "filingDate": ["2026-11-01"], "reportDate": ["2026-09-30"],
                                       "accessionNumber": ["0000000002-26-000001"], "primaryDocument": ["a.htm"]}}}

@@ -290,6 +290,13 @@ def previous_record(out, ticker):
     return rec if rec.get("annual") or rec.get("quarterly") else None
 
 
+def has_new_filings(prev, sub, cik):
+    """True when the submissions list a 10-K, 10-Q or earnings 8-K (Item 2.02) that the
+    published record does not have yet."""
+    known = {f["url"] for f in prev.get("filings") or []}
+    return any(f["url"] not in known for f in filings(sub, cik))
+
+
 def previous_summary(out):
     try:
         return json.loads((Path(out) / "summary.json").read_text(encoding="utf-8"))
@@ -327,6 +334,9 @@ def main(argv=None):
     p.add_argument("--refresh-universe", action="store_true")
     p.add_argument("--out", default=str(OUT))
     p.add_argument("--cache", help="keep raw SEC responses in this folder and reuse them")
+    p.add_argument("--light", action="store_true",
+                   help="daily check: download only each company's filing list, and rebuild only companies "
+                        "with a new 10-K, 10-Q or earnings 8-K; the others keep their published figures")
     args = p.parse_args(argv)
     global CACHE
     CACHE = args.cache
@@ -348,10 +358,23 @@ def main(argv=None):
     companies, errors = [], []
     class_cache = classeps.load_cache(CLASS_EPS_CACHE)
     override_cache = overrides.load_cache(OVERRIDE_CACHE)
-    class_eps_used, kept = [], []
+    class_eps_used, kept, rebuilt = [], [], []
     previous_built = previous_summary(Path(args.out)).get("built")
     for i, entry in enumerate(universe, 1):
         cik = entry["cik"]
+        if args.light and not args.offline:
+            prev = previous_record(Path(args.out), entry["ticker"])
+            try:
+                if prev and not prev.get("kept_previous") and entry["ticker"] not in former \
+                        and not has_new_filings(prev, fetch_json(SUBMISSIONS.format(cik)), cik):
+                    companies.append(prev)
+                    continue
+            except Exception as e:  # the filing list failed: keep the published record
+                if prev:
+                    errors.append(f"{entry['ticker']}: filing list: {e}")
+                    companies.append(prev)
+                    continue
+            rebuilt.append(entry["ticker"])
         try:
             if args.offline:
                 folder = Path(args.offline)
@@ -403,6 +426,20 @@ def main(argv=None):
     summary["built"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     summary["errors"] = errors
     summary["kept_previous"] = kept
+    summary["refresh"] = "light" if args.light else "full"
+    if args.light:
+        # Records kept from the last build already have gross margin replaced in listed
+        # industries, so their reporting share reads 0. Keep the last full build's shares, and
+        # its class EPS list for companies that were not rebuilt.
+        last = previous_summary(Path(args.out))
+        for name, value in (last.get("gross_margin_not_standard") or {}).items():
+            if name.endswith(" (listed)") and name in summary.get("gross_margin_not_standard", {}):
+                summary["gross_margin_not_standard"][name] = value
+        summary["class_eps"] = sorted(
+            [e for e in last.get("class_eps") or [] if e.split(" ")[0] not in rebuilt] + class_eps_used)
+    if args.light:
+        summary["rebuilt"] = rebuilt
+        print(f"Light check: rebuilt {len(rebuilt)} companies with new filings: {', '.join(rebuilt) or 'none'}")
     if len(errors) > max(10, len(universe) // 10):
         print("\n  ".join(errors[:30]))
         sys.exit(f"{len(errors)} companies failed; not writing the site data.")

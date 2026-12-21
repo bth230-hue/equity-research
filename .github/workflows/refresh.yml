@@ -14,6 +14,7 @@ on:
     paths:
       - site/index.html
       - site/favicon.svg
+      - site/rivals.json
       - build.py
       - facts.py
       - analysis.py
