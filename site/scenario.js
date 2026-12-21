@@ -3,7 +3,7 @@
 // (tests/scenario_test.js runs them under Node).
 //
 // Each projected year:
-//   revenue          = prior revenue x (1 + growth)
+//   revenue          = prior revenue x (1 + growth); year 1 uses the year 1 revenue change when set
 //   operating income = revenue x operating margin
 //   D&A, capex       = revenue x their % of revenue
 //   EBITDA           = operating income + D&A
@@ -20,6 +20,8 @@
   // Percent inputs are stored as fractions; slider ranges are in percent.
   const INPUTS = [
     {key: "g", label: "Revenue growth", unit: "pct", min: -30, max: 40, step: 0.5, per: "per year"},
+    // Optional: year 1's revenue change when it differs from the growth rate (the Downside's cut).
+    {key: "y1", label: "Year 1 revenue change", unit: "pct", min: -30, max: 40, step: 0.5, optional: true},
     {key: "m", label: "Operating margin", unit: "pct", min: -20, max: 60, step: 0.5},
     {key: "da", label: "D&A % of revenue", unit: "pct", min: 0, max: 30, step: 0.5},
     {key: "cx", label: "Capex % of revenue", unit: "pct", min: 0, max: 40, step: 0.5},
@@ -90,11 +92,15 @@
   }
 
   function presets(base) {
-    const b = Object.fromEntries(Object.entries(base).map(([k, x]) => [k, x.v]));
+    const b = {...Object.fromEntries(Object.entries(base).map(([k, x]) => [k, x.v])), y1: null};
     return {
-      base: {label: "Base", what: "each input at its 3-year average", inputs: b},
-      down: {label: "Downside", what: "revenue growth 10 points below base, operating margin 3 points below", inputs: {...b, g: b.g - 0.10, m: b.m - 0.03}},
-      up: {label: "Upside", what: "revenue growth 10 points above base, operating margin 2 points above", inputs: {...b, g: b.g + 0.10, m: b.m + 0.02}},
+      base: {label: "Base", what: "Each input at its 3-year average.", inputs: b},
+      down: {label: "Downside", what: "Revenue cut 10% in year 1 from the latest actuals, then base growth; operating margin 3 points below base in every year.",
+             inputs: {...b, y1: -0.10, m: b.m - 0.03}},
+      long: {label: "Prolonged downturn", what: "Revenue growth 10 points below base in every year; operating margin 3 points below base.",
+             inputs: {...b, g: b.g - 0.10, m: b.m - 0.03}},
+      up: {label: "Upside", what: "Revenue growth 10 points above base in every year; operating margin 2 points above base.",
+           inputs: {...b, g: b.g + 0.10, m: b.m + 0.02}},
     };
   }
 
@@ -102,7 +108,7 @@
     const out = [];
     let rev = s.revenue, debt = num(s.debt) ? s.debt : 0, nd = s.net_debt;
     for (let y = 1; y <= years; y++) {
-      rev = rev * (1 + inp.g);
+      rev = rev * (1 + (y === 1 && num(inp.y1) ? inp.y1 : inp.g));
       const oi = rev * inp.m, da = rev * inp.da, capex = rev * inp.cx, ebitda = oi + da;
       const newDebt = Math.max(0, debt + inp.dd);
       const interest = inp.r * (debt + newDebt) / 2;
@@ -132,10 +138,12 @@
 
   // Link encoding: percent inputs in percent with up to 2 decimals, debt change in $ millions.
   function encode(inp) {
-    return INPUTS.map(d => `${d.key}:${+(d.unit === "usd" ? inp[d.key] / 1e6 : inp[d.key] * 100).toFixed(2)}`).join(",");
+    return INPUTS.filter(d => !d.optional || num(inp[d.key])).map(d => `${d.key}:${+(d.unit === "usd" ? inp[d.key] / 1e6 : inp[d.key] * 100).toFixed(2)}`).join(",");
   }
   function decode(text, fallback) {
     const out = {...fallback};
+    // A link without an optional input leaves it unset.
+    if (String(text || "")) INPUTS.filter(d => d.optional).forEach(d => { out[d.key] = null; });
     for (const part of String(text || "").split(",")) {
       const [k, raw] = part.split(":");
       const d = INPUTS.find(x => x.key === k);

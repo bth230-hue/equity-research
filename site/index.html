@@ -153,6 +153,7 @@ footer{padding:14px 0 28px;color:var(--muted);font-size:12px}
 .scin input[type=number]{width:104px;padding:6px 8px;border:1px solid #bacbce;border-radius:6px;background:var(--surface);text-align:right}
 .scin small{display:block;margin-top:2px}
 .illus{font-weight:600}
+.scpre{list-style:none;margin:2px 0 0;padding:0;font-size:13px;color:var(--muted)}.scpre li.on{color:var(--ink)}.scpre li.on::before{content:"▸ ";color:var(--sea)}
 .sctbl td.lw{color:var(--warn);font-weight:650}
 .sctbl th.yr,.sctbl td.yr{background:var(--faint)}
 @media(max-width:900px){.grid{grid-template-columns:1fr}.panel{padding:16px}.timeline li{grid-template-columns:86px 110px 1fr}}
@@ -263,7 +264,7 @@ function readView(q){
   state.pmode = q.get("p") === "each" ? "each" : "common";
   state.tab = q.get("tab") === "scenario" ? "scenario" : "overview";
   state.scen = {basis: q.get("sb") === "ttm" ? "ttm" : "annual", years: Math.min(3, Math.max(1, +q.get("sy") || 3)),
-    preset: ["down", "up"].includes(q.get("sp")) ? q.get("sp") : "base", inputs: q.get("si") || ""};
+    preset: ["down", "long", "up"].includes(q.get("sp")) ? q.get("sp") : "base", inputs: q.get("si") || ""};
 }
 function route(){
   hideTip(); closeSource();
@@ -642,6 +643,7 @@ function drawScenario(c){
   const shown = (d, v) => d.unit === "usd" ? (Math.abs(v) >= 1e9 ? Math.round(v / 1e6) : Math.round(v / 1e6 * 100) / 100) : pctIn(v);
   const basisLabel = b => b === "ttm" ? periodLabel(c.ttm[c.ttm.length - 1], "ttm") : periodLabel(c.annual[c.annual.length - 1], "annual");
   const hint = d => {
+    if (d.key === "y1") return "Blank: follows revenue growth. Downside sets -10%.";
     const b = base[d.key];
     const avg = d.unit === "usd" ? `${money(b.v)} a year` : fmt(b.v, "pct");
     const src = b.note ? `Base: ${b.note}` : `Base: ${avg}, ${b.years}-year average${d.key === "dd" ? " change in total debt" : ""}`;
@@ -655,29 +657,30 @@ function drawScenario(c){
       <div><label>Years</label><div class="toggle" role="group" aria-label="Years projected" id="scYears"><button data-y="1">1</button><button data-y="2">2</button><button data-y="3">3</button></div></div>
       <div><label>Preset</label><div class="toggle" role="group" aria-label="Preset" id="scPreset">${Object.entries(presets).map(([k, p]) => `<button data-p="${k}" title="${esc(p.what)}">${esc(p.label)}</button>`).join("")}</div></div>
     </div>
-    <p class="dim" id="scPresetText"></p>
+    <ul class="scpre" id="scPresetText">${Object.entries(presets).map(([k, p]) => `<li data-p="${k}"><b>${esc(p.label)}</b>: ${esc(p.what)}</li>`).join("")}<li data-p="custom"><b>Custom</b>: inputs changed by hand; pick a preset to reset them.</li></ul>
     <div class="scin">${S.INPUTS.map(d => { const r = range(d); return `<div>
       <label for="sc-${d.key}">${esc(d.label)}${d.per ? ` <span style="text-transform:none;letter-spacing:0;font-weight:400">${d.per}</span>` : ""}</label>
       <div class="row"><input type="range" id="scr-${d.key}" min="${r.min}" max="${r.max}" step="${r.step}" aria-label="${esc(d.label)} slider">
-      <input type="number" id="sc-${d.key}" step="any"> <span class="dim">${d.unit === "usd" ? "$M" : "%"}</span></div>
+      <input type="number" id="sc-${d.key}" step="any"${d.optional ? ' placeholder="growth"' : ""}> <span class="dim">${d.unit === "usd" ? "$M" : "%"}</span></div>
       <small class="dim">${esc(hint(d))}</small></div>`; }).join("")}</div>
   </section>
   <section class="panel"><h2>Projection <small class="dim" style="font-weight:400;font-size:13px">from ${esc(basisLabel(basis))}, illustrative</small></h2>
     <div class="scroller" id="scTable"></div>
     <p class="dim" id="scSummary" style="margin-top:10px"></p>
     <p class="dim" style="margin-top:8px"><b class="warn">⚑ Levels lenders watch</b>: net debt above 4x EBITDA, or operating income under 3x interest expense. Loan covenants and credit reviews often use thresholds around these levels; they are reference points, not credit ratings.</p>
-    <p class="dim" style="margin-top:8px">How it works: revenue grows at the growth input each year; operating income, D&amp;A and capex are shares of revenue; EBITDA is operating income + D&amp;A. Debt changes by the input each year (never below zero) and interest is the rate on the average of opening and closing debt. Tax applies to operating income less interest. Free cash flow is EBITDA less interest, tax and capex, with no working capital change. Cash stays at its starting level, so free cash flow is assumed to go to dividends, buybacks or other uses outside the model, and net debt moves only with debt. Base inputs are averages of the last three fiscal years. Peer medians are for the ${c.peers && c.peers.name ? `${esc(c.peers.label)} peer group (${esc(c.peers.name)})` : "peer group"} at each peer's latest ${basis === "ttm" ? "twelve months" : "fiscal year"}. Hover a row name for its formula.</p>
+    <p class="dim" style="margin-top:8px">How it works: revenue grows at the growth input each year (year 1 uses the year 1 revenue change when one is set); operating income, D&amp;A and capex are shares of revenue; EBITDA is operating income + D&amp;A. Debt changes by the input each year (never below zero) and interest is the rate on the average of opening and closing debt. Tax applies to operating income less interest. Free cash flow is EBITDA less interest, tax and capex, with no working capital change. Cash stays at its starting level, so free cash flow is assumed to go to dividends, buybacks or other uses outside the model, and net debt moves only with debt. Base inputs are averages of the last three fiscal years. Peer medians are for the ${c.peers && c.peers.name ? `${esc(c.peers.label)} peer group (${esc(c.peers.name)})` : "peer group"} at each peer's latest ${basis === "ttm" ? "twelve months" : "fiscal year"}. Hover a row name for its formula.</p>
   </section>`;
 
   const press = () => {
     document.querySelectorAll("#scBasis button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.b === basis)));
     document.querySelectorAll("#scYears button").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.y === sc.years)));
     document.querySelectorAll("#scPreset button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.p === preset)));
-    document.getElementById("scPresetText").textContent = preset === "custom" ? "Custom inputs. Pick a preset to reset them." : `${presets[preset].label}: ${presets[preset].what}.`;
+    document.querySelectorAll("#scPresetText li").forEach(li => { li.classList.toggle("on", li.dataset.p === preset); li.hidden = li.dataset.p === "custom" && preset !== "custom"; });
   };
   const fill = () => S.INPUTS.forEach(d => {
-    document.getElementById("sc-" + d.key).value = shown(d, inputs[d.key]);
-    document.getElementById("scr-" + d.key).value = shown(d, inputs[d.key]);
+    const unset = d.optional && (inputs[d.key] === null || inputs[d.key] === undefined);
+    document.getElementById("sc-" + d.key).value = unset ? "" : shown(d, inputs[d.key]);
+    document.getElementById("scr-" + d.key).value = unset ? shown(d, inputs.g) : shown(d, inputs[d.key]);
   });
   const save = () => setParams({sb: basis === "ttm" ? "ttm" : "", sy: sc.years === 3 ? "" : sc.years,
     sp: preset === "custom" || preset === "base" ? "" : preset, si: preset === "custom" ? S.encode(inputs) : ""});
@@ -705,12 +708,14 @@ function drawScenario(c){
     const num = document.getElementById("sc-" + d.key), rng = document.getElementById("scr-" + d.key);
     const take = raw => {
       const v = parseFloat(raw);
-      if (!isFinite(v)) return;
-      inputs[d.key] = d.unit === "usd" ? v * 1e6 : v / 100;
+      if (d.optional && String(raw).trim() === "") inputs[d.key] = null;  // cleared: follow growth again
+      else if (!isFinite(v)) return;
+      else inputs[d.key] = d.unit === "usd" ? v * 1e6 : v / 100;
       preset = "custom"; press(); save(); draw();
+      if (d.key === "g" && inputs.y1 === null) document.getElementById("scr-y1").value = num.value;
     };
     rng.addEventListener("input", () => { num.value = rng.value; take(rng.value); });
-    num.addEventListener("input", () => { rng.value = num.value; take(num.value); });
+    num.addEventListener("input", () => { rng.value = num.value === "" && d.optional ? document.getElementById("sc-g").value : num.value; take(num.value); });
   });
   document.querySelectorAll("#scPreset button").forEach(b => b.addEventListener("click", () => setPreset(b.dataset.p)));
   document.querySelectorAll("#scYears button").forEach(b => b.addEventListener("click", () => { sc.years = +b.dataset.y; press(); save(); draw(); }));

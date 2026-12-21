@@ -71,9 +71,24 @@ test("TTM start and presets", () => {
   const s = S.start(company, "ttm");
   assert.strictEqual(s.end, "2026-09-30"); assert.strictEqual(s.debt, 700);
   const p = S.presets(S.baseInputs(company));
-  close(p.down.inputs.g, 0.01, "downside growth"); close(p.down.inputs.m, 0.17, "downside margin");
+  assert.deepStrictEqual(Object.keys(p), ["base", "down", "long", "up"]);
+  close(p.down.inputs.y1, -0.10, "downside year 1 cut"); close(p.down.inputs.g, 0.11, "downside keeps base growth after year 1");
+  close(p.down.inputs.m, 0.17, "downside margin");
+  close(p.long.inputs.g, 0.01, "prolonged downturn growth"); close(p.long.inputs.m, 0.17, "prolonged downturn margin");
+  assert.strictEqual(p.long.inputs.y1, null);
   close(p.up.inputs.g, 0.21, "upside growth"); close(p.up.inputs.m, 0.22, "upside margin");
   close(p.up.inputs.tx, p.base.inputs.tx, "other inputs unchanged");
+  for (const x of Object.values(p)) assert.ok(x.what.length > 10 && !x.what.includes("\n"), "one-line description");
+});
+
+test("downside: one-time 10% cut, then base growth; prolonged: lower growth every year", () => {
+  const s = S.start(company, "annual");
+  const p = S.presets(S.baseInputs(company));
+  const down = S.project(s, p.down.inputs, 3), long = S.project(s, p.long.inputs, 3);
+  close(down[0].revenue, 1250 * 0.9, "year 1 is 10% below the latest actual");
+  close(down[1].revenue, 1250 * 0.9 * 1.11, "year 2 at base growth"); close(down[2].revenue, 1250 * 0.9 * 1.11 ** 2, "year 3 at base growth");
+  close(long[2].revenue, 1250 * 1.01 ** 3, "prolonged: base growth less 10 points each year");
+  close(down[2].operating_income, down[2].revenue * 0.17, "margin 3 points below base in year 3");
 });
 
 test("link encoding round-trips", () => {
@@ -83,6 +98,9 @@ test("link encoding round-trips", () => {
   const back = S.decode(text, {});
   for (const k of Object.keys(inp)) close(back[k], inp[k], k);
   assert.strictEqual(S.decode("g:abc,zz:5", {g: 0.1}).g, 0.1, "bad values keep the fallback");
+  assert.strictEqual(S.encode({...inp, y1: -0.1}), "g:12.5,y1:-10,m:20,da:5,cx:4,tx:21,dd:-250,r:4.75");
+  close(S.decode("g:12.5,y1:-10", {}).y1, -0.1, "year 1 cut from a link");
+  assert.strictEqual(S.decode("g:12.5", {y1: -0.1}).y1, null, "a link without y1 follows growth");
 });
 
 let failed = 0;
