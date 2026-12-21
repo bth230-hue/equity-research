@@ -197,6 +197,7 @@ class Facts:
         self.sic = ""
         self.plan = {}         # metric name -> tag (or revenue method) chosen once for the company
         self.compatible = {}   # metric name -> other tags that carry the same line
+        self.standin = {}      # metric name -> {tag: label}: close partial lines allowed in quarters
 
     def _load(self, tag):
         if tag in self.durations:
@@ -550,7 +551,44 @@ def pick_planned(facts, name, getter):
         if got is not None and got[0] is not None and sign_ok(name, tag, got[0]):
             v, src = value_src(name, tag, got)
             return v, src + f"; the company tagged this period as {plain(tag)} rather than {plain(planned)}"
+    for tag, label in facts.standin.get(name, {}).items():
+        got = getter(tag)
+        if got is not None and got[0] is not None and sign_ok(name, tag, got[0]):
+            v, src = value_src(name, tag, got)
+            return v, src + f" [{label}]"
     return None, None
+
+
+STANDIN_DEPRECIATION = 0.05   # depreciation within 5% of total D&A in the annual figures
+STANDIN_NET_INTEREST = 0.10   # interest income under 10% of interest expense in the annual figures
+STANDIN_LABELS = {"d_and_a": "depreciation only", "interest_expense": "net interest"}
+
+
+def standins(facts, name, planned):
+    """Partial lines close enough to stand in for the planned tag in periods it does not cover,
+    judged on every fiscal year where both are filed (at least one)."""
+    out = {}
+    facts._load(planned)
+    years = {k: v for k, v in facts.durations[planned].items() if k in facts.annual_keys[planned]
+             and ANNUAL_DAYS[0] <= days(*k) <= ANNUAL_DAYS[1] and v > 0}
+    if name == "d_and_a" and planned != "Depreciation" and facts.has("Depreciation"):
+        facts._load("Depreciation")
+        dep = facts.durations["Depreciation"]
+        both = [k for k in years if k in dep]
+        if both and all(abs(years[k] - dep[k]) <= STANDIN_DEPRECIATION * years[k] for k in both):
+            out["Depreciation"] = "depreciation only"
+    if name == "interest_expense" and planned not in NET_INTEREST_TAGS:
+        for tag in NET_INTEREST_TAGS:
+            if not facts.has(tag):
+                continue
+            facts._load(tag)
+            net = facts.durations[tag]
+            both = [k for k in years if k in net]
+            # interest income = gross interest expense + net interest (negative when an expense)
+            if both and all(net[k] < 0 and years[k] + net[k] < STANDIN_NET_INTEREST * years[k] for k in both):
+                out[tag] = "net interest"
+                break
+    return out
 
 
 def plain(tag):
@@ -645,6 +683,8 @@ def make_plan(facts, annual_ends, quarter_ends):
                 facts.plan[name] = used
                 line = [chosen] + same[chosen] + same[used]
                 facts.compatible[name] = [u for i, u in enumerate(line) if u != used and u not in line[:i]]
+                if name in STANDIN_LABELS:
+                    facts.standin[name] = {t: l for t, l in standins(facts, name, used).items() if t not in line}
                 break
     for getter in ends:
         method = revenue_method(facts, getter)
@@ -1016,6 +1056,9 @@ def build_period(facts, end, fl, ep, bal, prev_bal, ttm):
     for k in ("net_income", "ocf", "capex", "interest_expense", "d_and_a"):
         v, s = fl[k]
         m[k] = ok(v, s) if v is not None else missing()
+        for label in STANDIN_LABELS.values():
+            if v is not None and f"[{label}" in (s or ""):
+                m[k]["label"] = label
     v, s = ep
     m["eps_diluted"] = ok(v, s) if v is not None else missing()
     if s and "IncomeLossFromContinuingOperationsPerDilutedShare" in s:
@@ -1354,6 +1397,30 @@ def fourth_quarter_across_tags(facts, end, fl):
             fl[k] = (year[k][0] - nine[k][0], f"{year[k][1]} for the fiscal year - {nine[k][1]} for the nine months before")
 
 
+# True parts of capital spending for the capex check: not property or business acquisitions
+# (PaymentsToAcquireRealEstate) and not broader aggregates (PaymentsToAcquireProductiveAssets).
+CAPEX_PARTS = ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsForCapitalImprovements",
+               "PaymentsToAcquireOtherPropertyPlantAndEquipment", "PaymentsToAcquireOtherProductiveAssets")
+
+
+def restated_year(facts, key, fy_end):
+    """True when a filing restated this metric for the fiscal year or one of its quarters by
+    more than 3% (a spin-off or divestiture recast the figures), judged on the planned tag."""
+    tag = facts.plan.get(key)
+    if not tag:
+        return False
+    fy_start = (date.fromisoformat(fy_end) - timedelta(days=380)).isoformat()
+    for t in tag.split("+"):
+        facts._load(t)
+        for (s0, e0), versions in facts.history.get(t, {}).items():
+            if not (fy_start < e0 <= fy_end):
+                continue
+            vals = [v for _, v in versions]
+            if len(vals) > 1 and max(vals) - min(vals) > BASIS_MOVE * max(abs(max(vals)), abs(min(vals)), 1):
+                return True
+    return False
+
+
 RECONCILE_KEYS = ("revenue", "operating_income", "net_income", "ocf", "capex")
 TTM_TOLERANCE = 0.005   # TTM against the sum of the last four quarters
 YEAR_TOLERANCE = 0.02   # four quarters against the fiscal year
@@ -1405,8 +1472,15 @@ def reconcile(facts, out):
             if v is None or any(x is None for x in vals):
                 continue
             if gap(v, sum(vals)) > YEAR_TOLERANCE:
-                flag(row, k, f"the four quarters add to {fmt_usd(sum(vals))} against {fmt_usd(v)} for the fiscal year",
-                     "quarters_vs_year", "annual")
+                text = f"the four quarters add to {fmt_usd(sum(vals))} against {fmt_usd(v)} for the fiscal year"
+                if restated_year(facts, k, row["end"]):
+                    # A known restatement: the quarters were recast after the 10-K, not a data error.
+                    cell = row["metrics"][k]
+                    cell["restated"] = text + "; later filings restated this year's figures (a spin-off or divestiture recast them)"
+                    cell.setdefault("label", "restated")
+                    checks.append({"check": "quarters_vs_year_restated", "freq": "annual", "end": row["end"], "metric": k, "detail": text})
+                else:
+                    flag(row, k, text, "quarters_vs_year", "annual")
     getters = {"annual": lambda tag, e: (facts.annual(tag, e), None), "quarterly": lambda tag, e: facts.quarter(tag, e),
                "ttm": lambda tag, e: facts.ttm(tag, e)}
     for freq, get in getters.items():
@@ -1414,7 +1488,7 @@ def reconcile(facts, out):
             cell = row["metrics"]["capex"]
             if cell.get("v") is None:
                 continue
-            parts = [(t, get(t, row["end"])[0]) for t in TAGS["capex"] if facts.has(t)]
+            parts = [(t, get(t, row["end"])[0]) for t in CAPEX_PARTS if facts.has(t)]
             parts = [(t, v) for t, v in parts if v is not None]
             if parts:
                 t, top = max(parts, key=lambda x: x[1])
@@ -1443,7 +1517,8 @@ def ttm_row(facts, end, bal, prev_bal, shares, four=None):
                     tags = re.findall(r"us-gaap:[A-Za-z]+", src)
                     units = [" + ".join(tags)] if " + us-gaap" in src and " for the " not in src else tags
                     names += [u for u in units if u and u not in names]
-                fl[k] = (total, " / ".join(names) + " (sum of the last four quarters)")
+                marks = sorted({l for f in four for l in STANDIN_LABELS.values() if f"[{l}]" in (f[k][1] or "")})
+                fl[k] = (total, " / ".join(names) + " (sum of the last four quarters)" + "".join(f" [{l} in some quarters]" for l in marks))
     ep = eps(facts, lambda tag: (facts.annual(tag, end), None)) if year_end else (None, None)
     fy = max((e for e in facts.year_ends if e < end and days(e, end) <= 380), default=None)
     prior_fy = max((e for e in facts.year_ends if fy and e < fy and 330 <= days(e, fy) <= 400), default=None)

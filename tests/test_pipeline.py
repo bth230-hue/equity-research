@@ -631,10 +631,49 @@ class OneTagPerMetric(unittest.TestCase):
 
     def test_capex_below_a_component_is_flagged(self):
         b = standard()
-        b.annual("PaymentsToAcquireProductiveAssets", [20e9] * 5)
+        b.annual("PaymentsToAcquireProductiveAssets", [20e9] * 5)   # a broader aggregate: not a part
+        b.annual("PaymentsToAcquireRealEstate", [30e9] * 5)          # acquisitions: not a part
+        self.assertNotIn("flag", F.extract(b.json())["annual"][-1]["metrics"]["capex"])
+        b.annual("PaymentsForCapitalImprovements", [20e9] * 5)
         out = F.extract(b.json())
         self.assertIn("below a single capex line", out["annual"][-1]["metrics"]["capex"]["flag"])
         self.assertTrue(any(c["check"] == "capex_below_component" for c in out["checks"]))
+
+    def quarters_only(self, annual, quarterly):
+        b = Builder().annual("Revenues", [400] * 5).annual("NetIncomeLoss", [40] * 5)
+        for tag, vals in annual.items():
+            b.annual(tag, vals)
+        for tag, v in quarterly.items():
+            b.add(tag, [fact(v, "2026-03-31", "2026-01-01")])
+        b.add("Revenues", [fact(100, "2026-03-31", "2026-01-01")])
+        return {r["end"]: r["metrics"] for r in F.extract(b.json())["quarterly"]}["2026-03-31"]
+
+    def test_close_partial_lines_stand_in_with_a_label(self):
+        m = self.quarters_only({"DepreciationDepletionAndAmortization": [100] * 5, "Depreciation": [97] * 5}, {"Depreciation": 25})
+        self.assertEqual((m["d_and_a"]["v"], m["d_and_a"]["label"]), (25, "depreciation only"))
+        m = self.quarters_only({"DepreciationDepletionAndAmortization": [100] * 5, "Depreciation": [80] * 5}, {"Depreciation": 25})
+        self.assertIsNone(m["d_and_a"]["v"])            # depreciation is 20% short of D&A: never a stand-in
+        m = self.quarters_only({"InterestExpense": [100] * 5, "InterestIncomeExpenseNet": [-95] * 5}, {"InterestIncomeExpenseNet": -24})
+        self.assertEqual((m["interest_expense"]["v"], m["interest_expense"]["label"]), (24, "net interest"))
+        m = self.quarters_only({"InterestExpense": [100] * 5, "InterestIncomeExpenseNet": [-60] * 5}, {"InterestIncomeExpenseNet": -15})
+        self.assertIsNone(m["interest_expense"]["v"])   # interest income of 40% of expense: never a stand-in
+
+    def test_restated_year_is_labelled_not_flagged(self):
+        b = Builder()
+        add = lambda v, s_, e, form, filed: b.add("Revenues", [fact(v, e, s_, form=form, filed=filed)])
+        b.annual("NetIncomeLoss", [10] * 5)
+        for y in (2021, 2022, 2023, 2024):
+            add(400, f"{y}-01-01", f"{y}-12-31", "10-K", f"{y + 1}-02-15")
+        add(400, "2025-01-01", "2025-12-31", "10-K", "2026-02-15")
+        for i, (s_, e) in enumerate((("2025-01-01", "2025-03-31"), ("2025-04-01", "2025-06-30"), ("2025-07-01", "2025-09-30"))):
+            add(100, s_, e, "10-Q", f"2025-{3 * i + 4:02d}-30")
+            add(80, s_, e, "10-Q", f"2026-{3 * i + 4:02d}-30")   # recast after a spin-off
+        add(80, "2025-10-01", "2025-12-31", "10-K", "2026-02-15")
+        out = F.extract(b.json())
+        cell = out["annual"][-1]["metrics"]["revenue"]
+        self.assertNotIn("flag", cell)
+        self.assertEqual(cell["label"], "restated")
+        self.assertTrue(any(c["check"] == "quarters_vs_year_restated" for c in out["checks"]))
 
 
 class TrailingTwelveMonths(unittest.TestCase):

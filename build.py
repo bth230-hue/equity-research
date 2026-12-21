@@ -464,12 +464,12 @@ def main(argv=None):
     summary["lagging"] = lagging(companies)
     failed = [(c["ticker"], x) for c in companies for x in c.get("checks") or []]
     summary["checks"] = {
-        "failures": len(failed),
-        "companies": len({t for t, _ in failed}),
+        "failures": sum(1 for _, x in failed if not x["check"].endswith("_restated")),
+        "companies": len({t for t, x in failed if not x["check"].endswith("_restated")}),
         "by_check": {k: sum(1 for _, x in failed if x["check"] == k)
-                     for k in ("ttm_vs_quarters", "quarters_vs_year", "capex_below_component")},
+                     for k in ("ttm_vs_quarters", "quarters_vs_year", "quarters_vs_year_restated", "capex_below_component")},
         "companies_by_check": {k: sorted({t for t, x in failed if x["check"] == k})
-                               for k in ("ttm_vs_quarters", "quarters_vs_year", "capex_below_component")},
+                               for k in ("ttm_vs_quarters", "quarters_vs_year", "quarters_vs_year_restated", "capex_below_component")},
     }
     if args.light:
         summary["rebuilt"] = rebuilt
