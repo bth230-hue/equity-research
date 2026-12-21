@@ -19,6 +19,7 @@ on:
       - facts.py
       - analysis.py
       - classeps.py
+      - filingfacts.py
       - overrides.py
       - debt_overrides.json
       - gics.json

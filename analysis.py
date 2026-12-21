@@ -460,29 +460,44 @@ def coverage(companies):
 
 
 def screen_row(c):
-    """Latest fiscal year against the one before, for the screener (site/data/screen.json).
-    Growth and margin change need two fiscal years 330-400 days apart; otherwise they are None.
-    `nm` lists the fields that are not meaningful for the company (leverage for banks)."""
-    rows = c.get("annual") or []
+    """Latest fiscal year against the one before, for the screener (site/data/screen.json),
+    with the same fields on trailing twelve months under "ttm". Growth and margin change need
+    two periods 330-400 days apart; otherwise they are None. `nm` lists the fields that are
+    not meaningful for the company (leverage for banks). `lf` is the latest 10-K, 10-Q or
+    earnings release."""
+    row = {"t": c["ticker"], "n": c["name"], "s": c.get("sector", ""), "i": c.get("gics_industry", ""),
+           **screen_fields(c.get("annual") or [])}
+    ttm = screen_fields(c.get("ttm") or [])
+    if ttm["end"]:
+        row["ttm"] = ttm
+    latest = (c.get("filings") or [None])[0]
+    if latest:
+        row["lf"] = {"form": latest["form"], "filed": latest["filed"], "url": latest["url"]}
+    return row
+
+
+def screen_fields(rows):
     last = rows[-1] if rows else None
-    prev = rows[-2] if len(rows) > 1 and 330 <= _days(rows[-2]["end"], rows[-1]["end"]) <= 400 else None
+    prev = next((r for r in reversed(rows[:-1]) if 330 <= _days(r["end"], last["end"]) <= 400), None) if last else None
     cell = lambda row, k: (row or {}).get("metrics", {}).get(k, {})
     v = lambda row, k: cell(row, k).get("v")
     rev, rev0 = v(last, "revenue"), v(prev, "revenue")
     om, om0 = v(last, "operating_margin"), v(prev, "operating_margin")
+    fcf, fcf0 = v(last, "fcf"), v(prev, "fcf")
     fields = {"om": "operating_margin", "roic": "roic", "nd": "net_debt_to_ebitda", "cov": "interest_coverage",
               "fm": "fcf_margin", "fcf": "fcf"}
     nm = sorted(f for f, k in fields.items() if str(cell(last, k).get("why", "")).startswith("not meaningful"))
     if "om" in nm:
         nm.append("dm")
+    same_basis = cell(last, "operating_margin").get("label") == cell(prev, "operating_margin").get("label")
     return {
-        "t": c["ticker"], "n": c["name"], "s": c.get("sector", ""), "i": c.get("gics_industry", ""),
         "end": last["end"] if last else None,
         "rev": rev,
         "g": (rev / rev0 - 1) if rev is not None and rev0 and rev0 > 0 else None,
         "om": om,
-        "dm": (om - om0) if om is not None and om0 is not None else None,
-        "fcf": v(last, "fcf"),
+        "dm": (om - om0) if om is not None and om0 is not None and same_basis else None,
+        "fcf": fcf,
+        "fg": (fcf / fcf0 - 1) if fcf is not None and fcf0 and fcf0 > 0 else None,
         "fm": v(last, "fcf_margin"),
         "roic": v(last, "roic"),
         "nd": v(last, "net_debt_to_ebitda"),
@@ -564,6 +579,10 @@ def quarter_label(end):
     return f"the quarter ended {MONTHS[int(end[5:7]) - 1]} {end[:4]}"
 
 
+def ttm_label(end):
+    return f"the twelve months to {MONTHS[int(end[5:7]) - 1]} {end[:4]}"
+
+
 def year_ago(rows):
     """Index of the row about a year before the last one, or None."""
     if not rows:
@@ -590,11 +609,11 @@ def metric_note(company, peers_rows, group, freq, key):
     ratios on trailing four quarters). Same four parts and the same no-repeated-number rule as
     research_note."""
     rows = company.get(freq) or []
-    j = year_ago(rows) if freq == "quarterly" else (len(rows) - 2 if len(rows) >= 2 else None)
+    j = year_ago(rows) if freq != "annual" else (len(rows) - 2 if len(rows) >= 2 else None)
     if j is None or not rows:
         return None
     cur, prev = rows[-1]["metrics"], rows[j]["metrics"]
-    period = fy_label(rows[-1]["end"]) if freq == "annual" else quarter_label(rows[-1]["end"])
+    period = {"annual": fy_label, "quarterly": quarter_label, "ttm": ttm_label}[freq](rows[-1]["end"])
     v = lambda m, k: m.get(k, {}).get("v")
     seen = set()
 
@@ -639,6 +658,8 @@ def metric_note(company, peers_rows, group, freq, key):
     if kind in ("usd", "eps"):
         g = growth(a, b) if b and b > 0 and a >= 0 else None
         at = f"at the end of {period}" if key in STOCKS else f"in {period}"
+        if freq == "ttm" and key in STOCKS:
+            at = f"at the end of {MONTHS[int(rows[-1]['end'][5:7]) - 1]} {rows[-1]['end'][:4]}"
         if a == b:
             changed = f"{label} was {once(f, a)} {at}, unchanged from a year earlier."
         elif g is None:
@@ -679,7 +700,8 @@ def metric_note(company, peers_rows, group, freq, key):
                     join = "and" if abs(d_gm) < 0.0005 or (d_gm > 0) == (opex > 0) else "but"
                     explain.append(f"{gross}, {join} operating expenses grew {'more slowly' if opex > 0 else 'faster'} than revenue.")
             elif key == "revenue":
-                explain.append(f"Operating margin {'widened' if d_om > 0 else 'narrowed'} {once(pts, d_om)} to {once(pct, om)}.")
+                explain.append(f"Operating margin held at {once(pct, om)}." if abs(d_om) < 0.0005 else
+                               f"Operating margin {'widened' if d_om > 0 else 'narrowed'} {once(pts, d_om)} to {once(pct, om)}.")
         if key == "roic" and oi_g is not None:
             explain.append(f"Operating income {moved(oi_g)} {once(pct, abs(oi_g))}, and the return also depends on how much capital "
                            "the business ties up in debt and equity.")
@@ -725,7 +747,7 @@ def metric_note(company, peers_rows, group, freq, key):
         if og is not None:
             explain.append(f"{LABELS[other]} {moved(og)} {once(pct, abs(og))}"
                            + (" over the same period." if other == "interest_expense" else " over the year."))
-        if freq == "annual":
+        if freq != "quarterly":
             d, i = v(cur, "total_debt"), v(cur, "interest_expense")
             if d and i and d > 0:
                 explain.append(f"Interest expense over year-end debt implies a rate of {once(pct, i / d)}.")
@@ -790,7 +812,7 @@ def metric_note(company, peers_rows, group, freq, key):
             side = "in line with" if med and abs(own / med - 1) <= 0.1 else ("above" if own > med else "below")
         r, of = row["rank"], row["of"]
         place = rank_place(r, of, group_label(group))
-        intro = "In the latest fiscal year, its " if freq == "quarterly" else "Its "
+        intro = "In the latest fiscal year, its " if freq != "annual" else "Its "
         matters.append(f"{intro}{label[0].lower() + label[1:] if label[:2] != 'RO' and label[:3] != 'EBI' and label[:3] != 'EPS' else label} "
                        f"{place} among {of} companies in its peer group ({group_label(group)}), {side} their median of "
                        f"{once(fmt_for(kind), med)}, {WHY_IT_MATTERS[key]}.")
@@ -840,7 +862,7 @@ def all_notes(company, peers_rows, group):
     """{freq: {metric: note}} for every metric and view; the annual revenue note is the overview
     note from research_note."""
     out = {}
-    for freq in ("annual", "quarterly"):
+    for freq in ("annual", "quarterly", "ttm"):
         out[freq] = {}
         for key in METRIC_KEYS:
             n = (research_note(company, peers_rows, group) if (freq, key) == ("annual", "revenue")
@@ -865,17 +887,17 @@ GROWTH_GAP = 0.05        # 5 percentage points between two growth rates
 
 
 def short_period(end, freq):
-    return ("FY " if freq == "annual" else "Q ") + f"{MONTHS[int(end[5:7]) - 1]} {end[:4]}"
+    return {"annual": "FY ", "quarterly": "Q ", "ttm": "TTM "}[freq] + f"{MONTHS[int(end[5:7]) - 1]} {end[:4]}"
 
 
 def financial_flags(company):
     """Rule-based flags for each view: the latest period against the same period a year
     earlier (coverage: the last three periods). Each flag carries the numbers behind it."""
     out = {}
-    for freq in ("annual", "quarterly"):
+    for freq in ("annual", "quarterly", "ttm"):
         rows = company.get(freq) or []
         flags = []
-        j = year_ago(rows) if freq == "quarterly" else (
+        j = year_ago(rows) if freq != "annual" else (
             len(rows) - 2 if len(rows) >= 2 and 330 <= (date.fromisoformat(rows[-1]["end"]) - date.fromisoformat(rows[-2]["end"])).days <= 400 else None)
         if rows and j is not None:
             cur, prev = rows[-1]["metrics"], rows[j]["metrics"]
@@ -915,7 +937,7 @@ def financial_flags(company):
                     f"Diluted EPS rose {pct(pg)} against net income growth of {pct(ng)}; a shrinking share count (buybacks) explains the gap.")
         # Coverage: three consecutive periods, each lower than the one before.
         cov = [(r["end"], r["metrics"].get("interest_coverage", {}).get("v")) for r in rows[-3:]]
-        step = (330, 400) if freq == "annual" else (75, 105)
+        step = (330, 400) if freq == "annual" else (75, 105)  # TTM: consecutive quarter-ends
         if len(cov) == 3 and all(x is not None for _, x in cov) and cov[0][1] > cov[1][1] > cov[2][1] and all(
                 step[0] <= (date.fromisoformat(b[0]) - date.fromisoformat(a[0])).days <= step[1] for a, b in zip(cov, cov[1:])):
             flags.append({"rule": "coverage_falling", "title": dict(FLAG_RULES)["coverage_falling"],

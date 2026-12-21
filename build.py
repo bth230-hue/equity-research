@@ -30,6 +30,7 @@ from urllib.request import Request, urlopen
 
 import analysis
 import classeps
+import filingfacts
 import facts as F
 import overrides
 
@@ -37,6 +38,7 @@ ROOT = Path(__file__).resolve().parent
 UNIVERSE = ROOT / "universe.csv"
 FORMER = ROOT / "former_ciks.json"
 CLASS_EPS_CACHE = ROOT / "data" / "class_eps.json"
+FILING_FACTS_CACHE = ROOT / "data" / "filing_facts.json"
 OVERRIDE_CACHE = ROOT / "data" / "override_facts.json"
 DEBT_OVERRIDES = overrides.load()
 GICS = json.loads((ROOT / "gics.json").read_text(encoding="utf-8"))
@@ -241,6 +243,17 @@ def company_record(entry, companyfacts, submissions, debt_override=None):
     return rec
 
 
+def lagging(companies):
+    """Tickers whose latest period trails their latest 10-K or 10-Q: {ticker: [data, filing]}."""
+    out = {}
+    for c in companies:
+        ends = [r["end"] for r in (c.get("annual") or []) + (c.get("quarterly") or [])]
+        periods = [f["period"] for f in c.get("filings") or [] if f["form"] in ("10-K", "10-Q") and f.get("period")]
+        if ends and periods and max(periods) > max(ends):
+            out[c["ticker"]] = [max(ends), max(periods)]
+    return out
+
+
 def finish(companies):
     """Add peers, peer tables and notes, then return the coverage summary."""
     by_ticker = {c["ticker"]: c for c in companies}
@@ -317,7 +330,7 @@ def write(companies, summary, out=OUT):
     (tmp / "index.json").write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
     screen = [analysis.screen_row(c) for c in sorted(companies, key=lambda c: c["ticker"])]
     (tmp / "screen.json").write_text(json.dumps(screen, separators=(",", ":")), encoding="utf-8")
-    meta = {"metric_list": [{"key": k, "label": l, "kind": kind, **({"hint": F.METRIC_HINTS[k]} if k in F.METRIC_HINTS else {}),
+    meta = {"metric_list": [{"key": k, "label": l, "kind": kind, "def": F.METRIC_DEFS[k], **({"hint": F.METRIC_HINTS[k]} if k in F.METRIC_HINTS else {}),
                              **({"ttm": True} if k in F.TTM_METRICS else {}), **({"core": True} if k in F.CORE_KEYS else {})}
                             for k, l, kind in F.METRICS]}
     (tmp / "summary.json").write_text(json.dumps({**summary, **meta}, indent=1), encoding="utf-8")
@@ -358,7 +371,8 @@ def main(argv=None):
     companies, errors = [], []
     class_cache = classeps.load_cache(CLASS_EPS_CACHE)
     override_cache = overrides.load_cache(OVERRIDE_CACHE)
-    class_eps_used, kept, rebuilt = [], [], []
+    filing_cache = classeps.load_cache(FILING_FACTS_CACHE)
+    class_eps_used, kept, rebuilt, from_filings = [], [], [], {}
     previous_built = previous_summary(Path(args.out)).get("built")
     for i, entry in enumerate(universe, 1):
         cik = entry["cik"]
@@ -385,6 +399,10 @@ def main(argv=None):
                 for old in former.get(entry["ticker"], []):
                     old_cf, old_sub = fetch_company(old)
                     cf, sub = merge_facts(old_cf, cf), merge_submissions(old_sub, sub, old)
+            supplied = {}
+            if not args.offline and cf:
+                # companyfacts can stop at an older filing; read newer 10-Q/10-K XBRL directly
+                supplied = filingfacts.merge(cf, filingfacts.collect(entry["cik"], cf, sub, get, filing_cache))
             debt_override = None
             spec = DEBT_OVERRIDES.get(entry["ticker"])
             if spec and not args.offline:
@@ -393,6 +411,9 @@ def main(argv=None):
             rec = company_record(entry, cf, sub, debt_override)
             if spec:
                 rec["debt_override_note"] = spec["note"]
+            if supplied:
+                filingfacts.label(rec, supplied, entry["cik"])
+                from_filings[entry["ticker"]] = sorted(supplied)
             if not args.offline and needs_class_eps(rec):
                 parsed = classeps.collect(entry["cik"], sub, get, class_cache)
                 used = classeps.fill(rec, parsed)
@@ -420,6 +441,7 @@ def main(argv=None):
         CLASS_EPS_CACHE.parent.mkdir(exist_ok=True)
         classeps.save_cache(class_cache, CLASS_EPS_CACHE)
         overrides.save_cache(override_cache, OVERRIDE_CACHE)
+        classeps.save_cache(filing_cache, FILING_FACTS_CACHE)
     summary = finish(companies)
     summary["class_eps"] = class_eps_used
     summary["unmapped_sub_industries"] = unmapped
@@ -427,6 +449,7 @@ def main(argv=None):
     summary["errors"] = errors
     summary["kept_previous"] = kept
     summary["refresh"] = "light" if args.light else "full"
+    summary["from_filings"] = from_filings
     if args.light:
         # Records kept from the last build already have gross margin replaced in listed
         # industries, so their reporting share reads 0. Keep the last full build's shares, and
@@ -435,8 +458,11 @@ def main(argv=None):
         for name, value in (last.get("gross_margin_not_standard") or {}).items():
             if name.endswith(" (listed)") and name in summary.get("gross_margin_not_standard", {}):
                 summary["gross_margin_not_standard"][name] = value
+        summary["from_filings"] = {**{t: v for t, v in (last.get("from_filings") or {}).items() if t not in rebuilt},
+                                   **from_filings}
         summary["class_eps"] = sorted(
             [e for e in last.get("class_eps") or [] if e.split(" ")[0] not in rebuilt] + class_eps_used)
+    summary["lagging"] = lagging(companies)
     if args.light:
         summary["rebuilt"] = rebuilt
         print(f"Light check: rebuilt {len(rebuilt)} companies with new filings: {', '.join(rebuilt) or 'none'}")
@@ -458,6 +484,11 @@ def main(argv=None):
     for o in outliers:
         print(f"  {o['ticker']:<6} {o['end']}  {o['ratio']:>5.2f}x  {'derived' if o['derived'] else 'reported'}"
               f"{' (' + o['label'] + ')' if o['label'] else ''}  {o['src']}")
+    lag = summary["lagging"]
+    print(f"Periods read from filing XBRL that companyfacts lacks: {len(summary['from_filings'])} companies "
+          f"({', '.join(sorted(summary['from_filings']))})")
+    print(f"Latest period still behind the latest 10-K/10-Q: {len(lag)}"
+          + "".join(f"\n  {t:<6} data {v[0]}  filing {v[1]}" for t, v in sorted(lag.items())))
     if kept:
         print(f"Kept last published data for {len(kept)} companies whose SEC download failed: {', '.join(kept)}")
     if errors:

@@ -15,6 +15,7 @@ import analysis  # noqa: E402
 import build  # noqa: E402
 import classeps  # noqa: E402
 import facts as F  # noqa: E402
+import filingfacts  # noqa: E402
 import overrides  # noqa: E402
 
 YEARS = [2021, 2022, 2023, 2024, 2025]
@@ -442,6 +443,25 @@ class Pass4(unittest.TestCase):
         self.assertEqual(debt(LongTermDebt=40, DebtInstrumentCarryingAmount=46)["v"], 40)
         self.assertEqual(debt(LongTermDebt=0.04, NotesPayable=1.6)["v"], 1.6)
 
+    def test_reported_total_debt_beats_components(self):
+        def debt(**tags):
+            b = Builder().annual("Revenues", [1e9] * 5)
+            for tag, v in tags.items():
+                b.instant(tag, [v] * 5)
+            return latest_metrics(b.json())["total_debt"]
+        # Host Hotels FY2025: OtherBorrowings repeats SecuredDebt, so the components count it twice
+        d = debt(DebtAndCapitalLeaseObligations=5077, SeniorNotes=3986, SecuredDebt=95, LineOfCredit=996, OtherBorrowings=95)
+        self.assertEqual((d["v"], d["src"]), (5077, "us-gaap:DebtAndCapitalLeaseObligations"))
+        # Domino's FY2025
+        self.assertEqual(debt(DebtAndCapitalLeaseObligations=4816.8, LongTermDebtAndCapitalLeaseObligations=4810.7,
+                              LongTermDebtAndCapitalLeaseObligationsCurrent=6.1, OtherBorrowings=14.7)["v"], 4816.8)
+        # a smaller "combined" total that leaves out short-term borrowings (Walmart) loses
+        self.assertAlmostEqual(debt(DebtLongtermAndShorttermCombinedAmount=38.2, LongTermDebtNoncurrent=34.6,
+                                    LongTermDebtCurrent=3.5, ShortTermBorrowings=6.6)["v"], 44.7)
+        # a total equal to one component (Constellation's noncurrent debt) loses
+        self.assertAlmostEqual(debt(DebtAndCapitalLeaseObligations=7.384, LongTermDebtNoncurrent=7.384,
+                                    LongTermDebtCurrent=1.028)["v"], 8.412)
+
     def test_debt_below_a_year_of_interest_is_rejected(self):
         b = standard()
         b.tags["LongTermDebtNoncurrent"]["units"]["USD"] = [fact(1e8, f"{y}-12-31") for y in YEARS]
@@ -538,6 +558,124 @@ class Pass4(unittest.TestCase):
         self.assertAlmostEqual(r["g"], 150 / 130 - 1)
         self.assertAlmostEqual(r["dm"], 33 / 150 - 27 / 130)
         self.assertGreater(r["fcf"], 0)
+
+
+def quarterly_company():
+    """Calendar-year company with a 10-K for 2025 and 10-Qs through Q3 2026. Cash flows are filed
+    year-to-date; the 10-K tags capital spending under a different tag than the 10-Qs."""
+    b = Builder()
+    q = lambda tag, s, e, v, form="10-Q", filed=None: b.add(tag, [fact(v, e, s, form=form, filed=filed or e[:4] + "-12-31")])
+    for y in (2024, 2025):
+        q("Revenues", f"{y}-01-01", f"{y}-12-31", 400 + (y - 2024) * 40, "10-K", f"{y + 1}-02-15")
+        q("NetCashProvidedByUsedInOperatingActivities", f"{y}-01-01", f"{y}-12-31", 100, "10-K", f"{y + 1}-02-15")
+        q("PaymentsToAcquireProductiveAssets", f"{y}-01-01", f"{y}-12-31", 40, "10-K", f"{y + 1}-02-15")
+        b.add("LongTermDebtNoncurrent", [fact(50, f"{y}-12-31", form="10-K", filed=f"{y + 1}-02-15")])
+    for y, base in ((2025, 110), (2026, 120)):
+        for i, (s_, e) in enumerate(((f"{y}-01-01", f"{y}-03-31"), (f"{y}-04-01", f"{y}-06-30"), (f"{y}-07-01", f"{y}-09-30"))):
+            q("Revenues", s_, e, base, filed=f"{y}-{(i + 1) * 3 + 1:02d}-30")
+        for e, ocf, capex in ((f"{y}-03-31", 20, 9), (f"{y}-06-30", 50, 19), (f"{y}-09-30", 80, 29)):
+            q("NetCashProvidedByUsedInOperatingActivities", f"{y}-01-01", e, ocf + (y - 2025) * 10, filed=e)
+            q("PaymentsToAcquirePropertyPlantAndEquipment", f"{y}-01-01", e, capex, filed=e)
+    # Q4 2024 for the year-ago TTM
+    q("Revenues", "2024-10-01", "2024-12-31", 100, "10-K", "2025-02-15")
+    return b.json()
+
+
+class TrailingTwelveMonths(unittest.TestCase):
+    def test_ttm_rows(self):
+        out = F.extract(quarterly_company())
+        rows = {r["end"]: r for r in out["ttm"]}
+        last = rows["2026-09-30"]["metrics"]
+        # revenue, filed by quarter: Q4 2025 (440 - 330) + three quarters of 120
+        self.assertEqual(last["revenue"]["v"], 470)
+        self.assertIn("four quarters", last["revenue"]["src"])
+        # OCF: 100 + 90 - 80; capex across tags: 40 + 29 - 29
+        self.assertEqual(last["ocf"]["v"], 110)
+        self.assertIn("year-to-date", last["ocf"]["src"])
+        self.assertEqual(last["capex"]["v"], 40)
+        self.assertIn("PaymentsToAcquireProductiveAssets", last["capex"]["src"])
+        self.assertEqual(last["fcf"]["v"], 70)
+        # a fiscal year-end row is the 10-K's own year
+        self.assertEqual(rows["2025-12-31"]["metrics"]["revenue"]["v"], 440)
+        self.assertEqual(rows["2025-12-31"]["basis"], "fiscal year")
+        self.assertIn("not derived", last["eps_diluted"]["why"])
+        self.assertAlmostEqual(last["revenue_growth"]["v"], 470 / rows["2025-09-30"]["metrics"]["revenue"]["v"] - 1)
+
+    def test_screen_row_carries_ttm_and_latest_filing(self):
+        c = F.extract(quarterly_company())
+        c.update(ticker="Q", name="Q Co", sector="Tech", gics_industry="Software",
+                 filings=[{"form": "10-Q", "filed": "2026-11-01", "period": "2026-09-30", "url": "u"}])
+        r = analysis.screen_row(c)
+        self.assertEqual(r["ttm"]["end"], "2026-09-30")
+        self.assertEqual(r["ttm"]["rev"], 470)
+        self.assertEqual(r["lf"], {"form": "10-Q", "filed": "2026-11-01", "url": "u"})
+        self.assertEqual(build.lagging([dict(c, filings=[{"form": "10-Q", "period": "2026-12-31"}])]),
+                         {"Q": ["2026-09-30", "2026-12-31"]})
+        self.assertEqual(build.lagging([c]), {})
+
+
+FILING_INSTANCE = b"""<?xml version="1.0"?>
+<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:us-gaap="http://fasb.org/us-gaap/2025"
+ xmlns:xbrldi="http://xbrl.org/2006/xbrldi" xmlns:iso4217="http://www.xbrl.org/2003/iso4217">
+ <xbrli:context id="q3"><xbrli:entity><xbrli:identifier scheme="x">1</xbrli:identifier></xbrli:entity>
+  <xbrli:period><xbrli:startDate>2026-07-01</xbrli:startDate><xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period></xbrli:context>
+ <xbrli:context id="q3sub"><xbrli:entity><xbrli:identifier scheme="x">1</xbrli:identifier><xbrli:segment>
+  <xbrldi:explicitMember dimension="dei:LegalEntityAxis">x:SubsidiaryMember</xbrldi:explicitMember></xbrli:segment></xbrli:entity>
+  <xbrli:period><xbrli:startDate>2026-07-01</xbrli:startDate><xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period></xbrli:context>
+ <xbrli:context id="i"><xbrli:entity><xbrli:identifier scheme="x">1</xbrli:identifier></xbrli:entity>
+  <xbrli:period><xbrli:instant>2026-09-30</xbrli:instant></xbrli:period></xbrli:context>
+ <xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+ <xbrli:unit id="eps"><xbrli:divide><xbrli:unitNumerator><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unitNumerator>
+  <xbrli:unitDenominator><xbrli:measure>xbrli:shares</xbrli:measure></xbrli:unitDenominator></xbrli:divide></xbrli:unit>
+ <us-gaap:Revenues contextRef="q3" unitRef="usd" decimals="-6">9101000000</us-gaap:Revenues>
+ <us-gaap:Revenues contextRef="q3sub" unitRef="usd" decimals="-6">7000000000</us-gaap:Revenues>
+ <us-gaap:Revenues contextRef="q3" unitRef="usd" decimals="-6">9101000000</us-gaap:Revenues>
+ <us-gaap:EarningsPerShareDiluted contextRef="q3" unitRef="eps" decimals="2">1.99</us-gaap:EarningsPerShareDiluted>
+ <us-gaap:LongTermDebtNoncurrent contextRef="i" unitRef="usd" decimals="-6">88000000000</us-gaap:LongTermDebtNoncurrent>
+ <us-gaap:SomethingNobodyReads contextRef="i" unitRef="usd">1</us-gaap:SomethingNobodyReads>
+</xbrli:xbrl>"""
+
+
+class FilingFacts(unittest.TestCase):
+    def test_parent_facts_only(self):
+        got = filingfacts.parse_instance(FILING_INSTANCE)
+        self.assertEqual(got["Revenues"], {"USD": [["2026-07-01", "2026-09-30", 9101000000]]})
+        self.assertEqual(got["EarningsPerShareDiluted"], {"USD/shares": [["2026-07-01", "2026-09-30", 1.99]]})
+        self.assertEqual(got["LongTermDebtNoncurrent"]["USD"], [[None, "2026-09-30", 88000000000]])
+        self.assertNotIn("SomethingNobodyReads", got)
+
+    def test_missing_filings_merge_and_label(self):
+        cf = {"facts": {"us-gaap": {"Revenues": {"units": {"USD": [
+            {"start": "2026-01-01", "end": "2026-03-31", "val": 8, "accn": "a1", "form": "10-Q", "filed": "2026-05-05"}]}}}}}
+        sub = {"filings": {"recent": {
+            "form": ["10-Q", "8-K", "10-Q", "10-Q"], "accessionNumber": ["a3", "x", "a2", "a1"],
+            "primaryDocument": ["q3.htm", "k.htm", "q2.htm", "q1.htm"],
+            "filingDate": ["2026-11-05", "2026-11-04", "2026-08-04", "2026-05-05"],
+            "reportDate": ["2026-09-30", "", "2026-06-30", "2026-03-31"], "isXBRL": [1, 0, 1, 1]}}}
+        self.assertEqual([f["accession"] for f in filingfacts.missing_filings(cf, sub, 1)], ["a2", "a3"])
+        fetched = []
+        def fetch(url):
+            fetched.append(url)
+            if "q2" in url:
+                raise type("HTTPError", (Exception,), {"code": 404})()
+            return FILING_INSTANCE
+        cache = {}
+        parsed = filingfacts.collect(1, cf, sub, fetch, cache)
+        self.assertEqual([p["accession"] for p in parsed], ["a3"])
+        self.assertIn("/data/1/a3/q3_htm.xml", fetched[-1])
+        self.assertIn("error", cache["a2"])
+        supplied = filingfacts.merge(cf, parsed)
+        self.assertEqual(list(supplied), ["2026-09-30"])
+        rec = {"quarterly": [{"end": "2026-09-30", "metrics": {"revenue": {"v": 9101000000, "src": "us-gaap:Revenues"},
+                                                                "eps_diluted": {"v": None, "why": "not reported"}}}]}
+        filingfacts.label(rec, supplied, 1)
+        row = rec["quarterly"][0]
+        self.assertEqual(row["from_filing"]["accession"], "a3")
+        self.assertIn("SEC companyfacts does not include", row["metrics"]["revenue"]["src"])
+        self.assertNotIn("src", row["metrics"]["eps_diluted"])
+        # the merged facts read like companyfacts
+        m = F.extract(cf)["quarterly"][-1]
+        self.assertEqual((m["end"], m["metrics"]["revenue"]["v"]), ("2026-09-30", 9101000000))
 
 
 class Peers(unittest.TestCase):
