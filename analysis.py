@@ -409,3 +409,27 @@ def screen_row(c):
 
 def _days(a, b):
     return (date.fromisoformat(b) - date.fromisoformat(a)).days
+
+
+OUTLIER_HIGH, OUTLIER_LOW = 1.8, 0.45
+
+
+def quarter_outliers(c, key="revenue"):
+    """Quarters more than 1.8x or below 0.45x the company's median quarter, each marked as
+    derived (from year-to-date or annual figures) or reported."""
+    cells = [(r["end"], r["metrics"][key]) for r in c.get("quarterly") or []]
+    vals = [x["v"] for _, x in cells if x.get("v") is not None]
+    if len(vals) < 4:
+        return []
+    mid = median(vals)
+    if mid <= 0:
+        return []
+    out = []
+    for end, x in cells:
+        v = x.get("v")
+        if v is None or OUTLIER_LOW * mid <= v <= OUTLIER_HIGH * mid:
+            continue
+        out.append({"ticker": c["ticker"], "metric": key, "end": end, "v": v, "median": mid,
+                    "ratio": round(v / mid, 2), "derived": " less " in x.get("src", ""),
+                    "label": x.get("label"), "src": x.get("src", "")})
+    return out

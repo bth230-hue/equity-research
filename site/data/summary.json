@@ -1,7 +1,7 @@
 {
  "companies": 503,
- "complete_for_industry": 332,
- "complete_for_industry_share": 0.6600397614314115,
+ "complete_for_industry": 331,
+ "complete_for_industry_share": 0.658051689860835,
  "by_sector": {
   "Communication Services": {
    "companies": 22,
@@ -50,8 +50,8 @@
   },
   "Real Estate": {
    "companies": 30,
-   "complete": 15,
-   "share": 0.5
+   "complete": 14,
+   "share": 0.4666666666666667
   },
   "Utilities": {
    "companies": 30,
@@ -59,13 +59,13 @@
    "share": 0.3
   }
  },
- "complete": 261,
- "complete_share": 0.5188866799204771,
+ "complete": 262,
+ "complete_share": 0.5208747514910537,
  "non_financial": 406,
  "non_financial_complete": 255,
  "non_financial_complete_share": 0.6280788177339901,
  "with_annual_data": 501,
- "failed_checks": 51,
+ "failed_checks": 32,
  "metrics": {
   "revenue": {
    "label": "Revenue",
@@ -76,17 +76,17 @@
   },
   "gross_margin": {
    "label": "Gross margin",
-   "count": 311,
-   "share": 0.6182902584493042,
-   "applies": 402,
-   "share_where_applies": 0.7736318407960199
+   "count": 312,
+   "share": 0.6202783300198808,
+   "applies": 406,
+   "share_where_applies": 0.7684729064039408
   },
   "operating_margin": {
    "label": "Operating margin",
-   "count": 443,
-   "share": 0.8807157057654076,
+   "count": 444,
+   "share": 0.882703777335984,
    "applies": 461,
-   "share_where_applies": 0.9609544468546638
+   "share_where_applies": 0.9631236442516269
   },
   "net_income": {
    "label": "Net income",
@@ -166,6 +166,294 @@
    "share_where_applies": 0.9369565217391305
   }
  },
+ "quarter_outliers": [
+  {
+   "ticker": "APO",
+   "metric": "revenue",
+   "end": "2026-06-30",
+   "v": 11153000000,
+   "median": 6181000000.0,
+   "ratio": 1.8,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:Revenues"
+  },
+  {
+   "ticker": "ATO",
+   "metric": "revenue",
+   "end": "2025-03-31",
+   "v": 1950502000,
+   "median": 1027529000.0,
+   "ratio": 1.9,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:Revenues"
+  },
+  {
+   "ticker": "ATO",
+   "metric": "revenue",
+   "end": "2026-03-31",
+   "v": 1962402000,
+   "median": 1027529000.0,
+   "ratio": 1.91,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:Revenues"
+  },
+  {
+   "ticker": "BE",
+   "metric": "revenue",
+   "end": "2026-09-30",
+   "v": 1235837000,
+   "median": 661723500.0,
+   "ratio": 1.87,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:Revenues"
+  },
+  {
+   "ticker": "AVGO",
+   "metric": "revenue",
+   "end": "2026-11-01",
+   "v": 35442000000,
+   "median": 18663000000.0,
+   "ratio": 1.9,
+   "derived": true,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax (annual value less year-to-date value one quarter earlier)"
+  },
+  {
+   "ticker": "ECHO",
+   "metric": "revenue",
+   "end": "2026-09-30",
+   "v": 1127611000,
+   "median": 3696224000.0,
+   "ratio": 0.31,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+  },
+  {
+   "ticker": "INTU",
+   "metric": "revenue",
+   "end": "2026-04-30",
+   "v": 8558000000,
+   "median": 4354000000.0,
+   "ratio": 1.97,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:Revenues"
+  },
+  {
+   "ticker": "KEY",
+   "metric": "revenue",
+   "end": "2024-12-31",
+   "v": 865000000,
+   "median": 1924000000.0,
+   "ratio": 0.45,
+   "derived": true,
+   "label": null,
+   "src": "us-gaap:Revenues (annual value less year-to-date value one quarter earlier)"
+  },
+  {
+   "ticker": "LITE",
+   "metric": "revenue",
+   "end": "2026-09-26",
+   "v": 1262600000,
+   "median": 599650000.0,
+   "ratio": 2.11,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax"
+  },
+  {
+   "ticker": "MU",
+   "metric": "revenue",
+   "end": "2025-02-27",
+   "v": 8053000000,
+   "median": 18751500000.0,
+   "ratio": 0.43,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+  },
+  {
+   "ticker": "MU",
+   "metric": "revenue",
+   "end": "2026-05-28",
+   "v": 41456000000,
+   "median": 18751500000.0,
+   "ratio": 2.21,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+  },
+  {
+   "ticker": "MU",
+   "metric": "revenue",
+   "end": "2026-09-03",
+   "v": 54229000000,
+   "median": 18751500000.0,
+   "ratio": 2.89,
+   "derived": true,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax (annual value less year-to-date value one quarter earlier)"
+  },
+  {
+   "ticker": "MU",
+   "metric": "revenue",
+   "end": "2026-12-03",
+   "v": 63613000000,
+   "median": 18751500000.0,
+   "ratio": 3.39,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+  },
+  {
+   "ticker": "MRNA",
+   "metric": "revenue",
+   "end": "2024-12-31",
+   "v": 966000000,
+   "median": 533500000.0,
+   "ratio": 1.81,
+   "derived": true,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax (annual value less year-to-date value one quarter earlier)"
+  },
+  {
+   "ticker": "MRNA",
+   "metric": "revenue",
+   "end": "2025-03-31",
+   "v": 108000000,
+   "median": 533500000.0,
+   "ratio": 0.2,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+  },
+  {
+   "ticker": "MRNA",
+   "metric": "revenue",
+   "end": "2025-06-30",
+   "v": 142000000,
+   "median": 533500000.0,
+   "ratio": 0.27,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+  },
+  {
+   "ticker": "MRNA",
+   "metric": "revenue",
+   "end": "2025-09-30",
+   "v": 1016000000,
+   "median": 533500000.0,
+   "ratio": 1.9,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+  },
+  {
+   "ticker": "MRNA",
+   "metric": "revenue",
+   "end": "2026-06-30",
+   "v": 145000000,
+   "median": 533500000.0,
+   "ratio": 0.27,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+  },
+  {
+   "ticker": "MRNA",
+   "metric": "revenue",
+   "end": "2026-09-30",
+   "v": 1313000000,
+   "median": 533500000.0,
+   "ratio": 2.46,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+  },
+  {
+   "ticker": "NVDA",
+   "metric": "revenue",
+   "end": "2026-10-25",
+   "v": 115844000000,
+   "median": 62566500000.0,
+   "ratio": 1.85,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:Revenues"
+  },
+  {
+   "ticker": "SNDK",
+   "metric": "revenue",
+   "end": "2026-04-03",
+   "v": 5950000000,
+   "median": 2666500000.0,
+   "ratio": 2.23,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+  },
+  {
+   "ticker": "SNDK",
+   "metric": "revenue",
+   "end": "2026-07-03",
+   "v": 8965000000,
+   "median": 2666500000.0,
+   "ratio": 3.36,
+   "derived": true,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax (annual value less year-to-date value one quarter earlier)"
+  },
+  {
+   "ticker": "SNDK",
+   "metric": "revenue",
+   "end": "2026-10-02",
+   "v": 11031000000,
+   "median": 2666500000.0,
+   "ratio": 4.14,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+  },
+  {
+   "ticker": "SMCI",
+   "metric": "revenue",
+   "end": "2026-09-30",
+   "v": 19945832000,
+   "median": 7999962500.0,
+   "ratio": 2.49,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+  },
+  {
+   "ticker": "WAT",
+   "metric": "revenue",
+   "end": "2026-07-04",
+   "v": 1645000000,
+   "median": 902538000.0,
+   "ratio": 1.82,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:Revenues"
+  },
+  {
+   "ticker": "WAT",
+   "metric": "revenue",
+   "end": "2026-10-03",
+   "v": 1767000000,
+   "median": 902538000.0,
+   "ratio": 1.96,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:Revenues"
+  }
+ ],
  "gross_margin_not_standard": {
   "Air Freight & Logistics": 0.0,
   "Diversified Telecommunication Services": 0.0,
@@ -174,7 +462,6 @@
   "Ground Transportation": 0.143,
   "Industrial REITs": 0.0,
   "Passenger Airlines": 0.0,
-  "Residential REITs": 0.167,
   "Retail REITs": 0.0,
   "Water Utilities": 0.0
  },
@@ -187,7 +474,7 @@
   "V (Class A)"
  ],
  "unmapped_sub_industries": [],
- "built": "2026-12-21T00:04:25Z",
+ "built": "2026-12-21T00:17:53Z",
  "errors": [],
  "kept_previous": [],
  "metric_list": [

@@ -452,6 +452,49 @@ class Pass4(unittest.TestCase):
         self.assertEqual(c["annual"][-1]["metrics"]["revenue"]["v"], 50)
         self.assertEqual(c["quarterly"][-1]["metrics"]["revenue"]["v"], 17)
 
+    def test_fourth_quarter_uses_figures_on_one_basis(self):
+        b = Builder()
+        tag = "RevenueFromContractWithCustomerExcludingAssessedTax"
+        b.add(tag, [fact(10, "2025-03-31", "2025-01-01", "10-Q", "2025-05-01"),
+                    fact(30, "2025-09-30", "2025-01-01", "10-Q", "2025-11-01"),        # nine months as first filed
+                    fact(40, "2025-12-31", "2025-01-01", "10-K", "2026-02-15"),
+                    fact(18, "2025-09-30", "2025-01-01", "10-Q", "2026-11-01"),        # restated after a spin-off
+                    fact(6, "2025-09-30", "2025-07-01", "10-Q", "2026-11-01")])
+        q = {r["end"]: r["metrics"]["revenue"] for r in F.extract(b.json())["quarterly"]}
+        self.assertEqual(q["2025-12-31"]["v"], 10)                 # 40 less 30, not 40 less 18
+        self.assertEqual(q["2025-12-31"]["label"], "pre-restatement")
+        self.assertIn("before a later restatement", q["2025-12-31"]["src"])
+
+    def test_fourth_quarter_after_a_10k_that_restated(self):
+        b = Builder()
+        tag = "Revenues"
+        b.add(tag, [fact(100, "2024-12-31", "2024-01-01", "10-K", "2025-02-15"),
+                    fact(80, "2024-12-31", "2024-01-01", "10-K", "2026-02-15"),          # the 10-K restated the prior year
+                    fact(10, "2025-03-31", "2025-01-01", "10-Q", "2025-05-01"),
+                    fact(75, "2025-09-30", "2025-01-01", "10-Q", "2025-11-01"),          # old basis
+                    fact(84, "2025-12-31", "2025-01-01", "10-K", "2026-02-15"),          # new basis
+                    fact(63, "2025-09-30", "2025-01-01", "10-Q", "2026-11-01")])         # restated to match
+        q = {r["end"]: r["metrics"]["revenue"] for r in F.extract(b.json())["quarterly"]}
+        self.assertEqual(q["2025-12-31"]["v"], 21)                 # 84 less 63, both restated
+        self.assertIsNone(q["2025-12-31"].get("label"))
+        b.tags[tag]["units"]["USD"] = b.tags[tag]["units"]["USD"][:-1]   # no restated nine months on file
+        q = {r["end"]: r["metrics"]["revenue"] for r in F.extract(b.json())["quarterly"]}
+        self.assertIsNone(q["2025-12-31"]["v"])
+        self.assertIn("not comparable after restatement", q["2025-12-31"]["why"])
+
+    def test_landlord_revenue_includes_rent(self):
+        b = Builder().annual("RevenueFromContractWithCustomerExcludingAssessedTax", [13e6] * 5)
+        b.annual("OperatingLeaseLeaseIncome", [1.57e9] * 5)
+        m = latest_metrics(b.json())
+        self.assertEqual(m["revenue"]["v"], 1.583e9)
+        self.assertIn("OperatingLeaseLeaseIncome", m["revenue"]["src"])
+
+    def test_quarter_outliers(self):
+        c = {"ticker": "X", "quarterly": [{"end": f"2025-{i:02d}-28", "metrics": {"revenue": {"v": v, "src": s}}}
+                                          for i, (v, s) in enumerate([(10, "a"), (11, "a"), (10, "a"), (25, "b (annual value less x)"), (4, "a")], 1)]}
+        out = analysis.quarter_outliers(c)
+        self.assertEqual([(o["end"], o["derived"]) for o in out], [("2025-04-28", True), ("2025-05-28", False)])
+
     def test_failed_download_keeps_previous_record(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "companies").mkdir()

@@ -6,7 +6,7 @@ behind it. A value that the filings do not report, or that fails a check, is sto
 null with the reason, and the page shows "not reported" instead of a guess.
 """
 import math
-from datetime import date
+from datetime import date, timedelta
 
 FORMS = {"10-K", "10-K/A", "10-Q", "10-Q/A", "10-KT", "10-KT/A", "20-F", "20-F/A", "40-F", "40-F/A"}
 ANNUAL_DAYS = (350, 380)
@@ -146,6 +146,9 @@ class Facts:
         self.instants = {}    # tag -> {end: val}
         self.annual_keys = {}  # tag -> periods filed in an annual report
         self.issues = {}       # (tag, end) -> reason a value was withheld
+        self.filed = {}        # tag -> {(start, end): filing date of the value kept}
+        self.history = {}      # tag -> {(start, end): [(filed, value), ...]} every filing's value
+        self.restated = set()  # (tag, end) quarters derived from figures as filed before a restatement
         self.sic = ""
 
     def _load(self, tag):
@@ -153,11 +156,13 @@ class Facts:
             return
         units = self.raw.get(tag, {}).get("units", {})
         unit = "USD" if "USD" in units else ("USD/shares" if "USD/shares" in units else None)
-        dur, inst, filed, annual_keys = {}, {}, {}, set()
+        dur, inst, filed, annual_keys, history = {}, {}, {}, set(), {}
         for e in units.get(unit, []) if unit else []:
             if e.get("form") not in FORMS or not finite(e.get("val")) or not e.get("end"):
                 continue
             key = (e.get("start"), e["end"])
+            if e.get("start"):
+                history.setdefault(key, []).append((e.get("filed", ""), e["val"]))
             if e["form"] in ANNUAL_FORMS:
                 annual_keys.add(key)
             if key in filed and filed[key] > e.get("filed", ""):
@@ -168,8 +173,10 @@ class Facts:
             else:
                 inst[e["end"]] = e["val"]
         if tag in SCALE_TAGS:
-            restore_lost_year(dur, annual_keys)
+            restore_lost_year(dur, annual_keys, filed, history)
         self.durations[tag] = dur
+        self.filed[tag] = filed
+        self.history[tag] = {k: sorted(v) for k, v in history.items()}
         self.instants[tag] = inst
         self.annual_keys[tag] = annual_keys
 
@@ -226,28 +233,104 @@ class Facts:
                 return got[0], got[1] + "; the filed three-month figure repeats the full year"
             if got[0] == 0:
                 return v, None  # the other three quarters really sum to zero
-            self.issues[(tag, end)] = REPEATS_YEAR
+            self.issues.setdefault((tag, end), REPEATS_YEAR)
             return None, None
         if not allow_derived:
             return None, None
         return self._derive_quarter(tag, end)
 
+    def as_filed(self, tag, key, when):
+        """The value of `key` as it stood on date `when` (the latest filing on or before it)."""
+        vals = [v for f, v in self.history[tag].get(key, []) if f <= when]
+        return vals[-1] if vals else None
+
+    def prior_year_moved(self, key, when, tag=None):
+        """True when the filing of date `when` restated the same span a year earlier, so that
+        filing reports on a new basis (Occidental's 10-K after the OxyChem sale)."""
+        s, e = key
+        shift = lambda d: (date.fromisoformat(d) - timedelta(days=364)).isoformat()
+        for t in [tag] if tag else [self._current]:
+            for (s2, e2), versions in self.history[t].items():
+                if abs(days(shift(s), s2)) > 8 or abs(days(shift(e), e2)) > 8:
+                    continue
+                prev = [v for f, v in versions if f < when]
+                now = [v for f, v in versions if f == when]
+                if prev and now and abs(now[-1] - prev[-1]) > BASIS_MOVE * max(abs(prev[-1]), 1):
+                    return True
+        return False
+
     def _derive_quarter(self, tag, end):
+        """Year (or year-to-date) less the earlier year-to-date, or less the three quarters.
+
+        Both sides must be on one reporting basis. The figures subtracted are taken as they stood
+        when the larger figure was filed. If they were restated later (a spin-off or divestiture
+        moved results to discontinued operations: Aptiv, IFF), the quarter uses the earlier,
+        matching figures and is flagged in `self.restated`; if no matching figure was on file,
+        the quarter is withheld as not comparable."""
         periods = self.durations[tag]
+        self._current = tag
+
+        def matched(minuend, keys):
+            """(minuend value, subtrahend values, pre_restatement) on one reporting basis, or
+            (None, None, False) when no matching set is on file."""
+            fm, vm = self.filed[tag].get(minuend, ""), periods[minuend]
+            asof = [self.as_filed(tag, k, fm) for k in keys]
+            latest = [periods[k] for k in keys]
+            same = lambda xs, ys: all(differs(x, y) is False for x, y in zip(xs, ys))
+            versions = [[v for _, v in self.history[tag].get(k, [])] for k in keys]
+            stable = all(not any(differs(v, vs[0]) for v in vs) for vs in versions)
+            if stable or (None not in asof and same(asof, latest)):
+                # The subtrahends stood unchanged. Was the minuend itself restated later?
+                hist = self.history[tag].get(minuend, [])
+                changed = [f for (f, v), (_, p) in zip(hist[1:], hist) if differs(v, p)]
+                if not changed:
+                    if self.prior_year_moved(minuend, fm) and not all(
+                            self.prior_year_moved(k, self.filed[tag].get(k, "")) for k in keys):
+                        return None, None, False   # the minuend's filing moved to a new basis; the rest did not
+                    return vm, latest, False
+                if min(self.filed[tag].get(k, "") for k in keys) >= changed[-1] or None in asof:
+                    return vm, latest, False     # the subtrahends were filed on the new basis too
+                first = [v for f, v in hist if f < changed[0]]
+                when = max(f for f, v in hist if f < changed[0])
+                old = [self.as_filed(tag, k, when) for k in keys]
+                if None in old:
+                    return None, None, False
+                return first[-1], old, True      # the figures as first filed, one basis
+            # The subtrahends were restated after the minuend was filed (a spin-off or sale).
+            if self.prior_year_moved(minuend, fm):
+                return vm, latest, False         # the minuend's filing was already on the new basis
+            if None not in asof:
+                return vm, asof, True
+            return None, None, False
+
+        def done(value, note, restated):
+            if restated:
+                self.restated.add((tag, end))
+                note += "; both figures as filed before a later restatement, so not comparable with restated quarters"
+            return value, note
+
         for (s, e), v in periods.items():
             if e != end or days(s, e) <= QUARTER_DAYS[1]:
                 continue
-            for (s2, e2), v2 in periods.items():
+            for (s2, e2) in periods:
                 if s2 == s and e2 < end and QUARTER_DAYS[0] <= days(e2, end) - 1 <= QUARTER_DAYS[1]:
                     span = "annual" if days(s, e) >= ANNUAL_DAYS[0] else "year-to-date"
-                    return v - v2, f"{span} value less year-to-date value one quarter earlier"
+                    v, vals, restated = matched((s, e), [(s2, e2)])
+                    if vals is None:
+                        self.issues[(tag, end)] = NOT_COMPARABLE
+                        return None, None
+                    return done(v - vals[0], f"{span} value less year-to-date value one quarter earlier", restated)
         for (s, e), v in periods.items():
             if e != end or days(s, e) < ANNUAL_DAYS[0]:
                 continue
-            parts = [v2 for (s2, e2), v2 in periods.items()
-                     if s <= s2 and e2 < end and QUARTER_DAYS[0] <= days(s2, e2) <= QUARTER_DAYS[1]]
-            if len(parts) == 3:
-                return v - sum(parts), "annual value less the three reported quarters"
+            keys = [(s2, e2) for (s2, e2) in periods
+                    if s <= s2 and e2 < end and QUARTER_DAYS[0] <= days(s2, e2) <= QUARTER_DAYS[1]]
+            if len(keys) == 3:
+                v, vals, restated = matched((s, e), keys)
+                if vals is None:
+                    self.issues[(tag, end)] = NOT_COMPARABLE
+                    return None, None
+                return done(v - sum(vals), "annual value less the three reported quarters", restated)
         return None, None
 
     def instant(self, tag, end):
@@ -274,7 +357,7 @@ class Facts:
 
 
 DEBT_BELOW_INTEREST = "failed check (total debt is below one year of interest expense, so a debt line is probably missing; check the balance sheet)"
-def restore_lost_year(dur, annual_keys):
+def restore_lost_year(dur, annual_keys, filed, history):
     """A 10-K that tags the full-year amount with a three-month context can leave companyfacts
     with no full-year fact at all, because the SEC keeps one fact per calendar frame (L3Harris
     revenue and cost of sales for fiscal 2025). When a 10-K three-month value is at least 1.2
@@ -289,9 +372,20 @@ def restore_lost_year(dur, annual_keys):
             if days(e9, s) == 2 and 235 <= days(s9, e9) <= 300 and v9 > 0 and v >= 1.2 * v9:
                 dur[(s9, e)] = v
                 annual_keys.add((s9, e))
+                filed[(s9, e)] = filed.get((s, e), "")
+                history[(s9, e)] = [(filed[(s9, e)], v)]
                 break
 
 
+BASIS_MOVE = 0.03   # a prior-year comparative restated by more than 3%: a new reporting basis
+
+
+def differs(a, b):
+    """More than 0.5% apart: a restatement rather than rounding."""
+    return abs(a - b) > 0.005 * max(abs(a), abs(b), 1)
+
+
+NOT_COMPARABLE = "not comparable after restatement (no full-year and year-to-date figures on one basis are on file)"
 REPEATS_YEAR = "not reported (the filing tags the full-year figure as this quarter, and the quarter cannot be derived)"
 
 
@@ -329,6 +423,14 @@ def pick_revenue(facts, getter):
         got = getter(tag)
         if got is not None and got[0] is not None:
             found.append((got[0], tag_src(tag, got[1])))
+    lease = getter("OperatingLeaseLeaseIncome")
+    rfcc = getter("RevenueFromContractWithCustomerExcludingAssessedTax")
+    revs = getter("Revenues")
+    if (lease and lease[0] is not None and rfcc and rfcc[0] is not None and lease[0] > rfcc[0]
+            and not (revs and revs[0] is not None)):
+        # Landlords (Camden): contract revenue excludes rent, which is tagged as lease income.
+        return rfcc[0] + lease[0], (f"{tag_src('RevenueFromContractWithCustomerExcludingAssessedTax', rfcc[1])} + "
+                                    f"{tag_src('OperatingLeaseLeaseIncome', lease[1])} (rental income)")
     if found:
         return max(found, key=lambda x: x[0])
     v, src = pick(facts, ["revenue_fallback"], getter)
@@ -711,13 +813,19 @@ SCALE_TAGS.update(t for g in ("revenue_total", "revenue_fallback", "cost_of_reve
 
 
 def flag_repeats(facts, end, m):
-    bad = {tag for (tag, e) in facts.issues if e == end}
+    """Carry a withheld quarter's reason to the cells it empties, and label quarters derived
+    from figures as filed before a later restatement."""
+    for k, cell in m.items():
+        if cell.get("v") is not None and "later restatement" in cell.get("src", "") and not cell.get("label"):
+            cell["label"] = "pre-restatement"
+    bad = {tag: why for (tag, e), why in facts.issues.items() if e == end}
     if not bad:
         return
     for k, groups in METRIC_GROUPS.items():
         cell = m.get(k)
-        if cell and cell.get("v") is None and any(t in bad for g in groups for t in TAGS.get(g, [])):
-            m[k] = missing(REPEATS_YEAR)
+        hit = [bad[t] for g in groups for t in TAGS.get(g, []) if t in bad]
+        if cell and cell.get("v") is None and hit:
+            m[k] = missing(hit[0])
 
 
 TTM_KEYS = ("operating_income", "d_and_a", "interest_expense", "income_tax", "pretax_income", "interest_paid")

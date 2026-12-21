@@ -261,7 +261,12 @@ def finish(companies):
             "rows": rows,
         }
         c["note"] = analysis.research_note(c, rows, g)
+    outliers = []
+    for c in companies:
+        c["quarter_outliers"] = analysis.quarter_outliers(c)
+        outliers += c["quarter_outliers"]
     summary = analysis.coverage(companies)
+    summary["quarter_outliers"] = outliers
     summary["gross_margin_not_standard"] = {k: round(v, 3) for k, v in sorted(not_standard.items())}
     return summary
 
@@ -400,6 +405,11 @@ def main(argv=None):
           f"{summary['non_financial']} ({summary['non_financial_complete_share']:.0%}).")
     for key, m in summary["metrics"].items():
         print(f"  {m['label']:<22} {m['count']:>4}  {m['share']:.0%}")
+    outliers = summary.get("quarter_outliers", [])
+    print(f"Quarter outliers (revenue above {analysis.OUTLIER_HIGH}x or below {analysis.OUTLIER_LOW}x the median quarter): {len(outliers)}")
+    for o in outliers:
+        print(f"  {o['ticker']:<6} {o['end']}  {o['ratio']:>5.2f}x  {'derived' if o['derived'] else 'reported'}"
+              f"{' (' + o['label'] + ')' if o['label'] else ''}  {o['src']}")
     if kept:
         print(f"Kept last published data for {len(kept)} companies whose SEC download failed: {', '.join(kept)}")
     if errors:
