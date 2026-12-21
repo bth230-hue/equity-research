@@ -237,9 +237,8 @@ def company_record(entry, companyfacts, submissions, debt_override=None):
         "filings": filings(submissions, entry["cik"]) if submissions else [],
         **data,
     }
-    if sic in analysis.BANK_SIC or entry["ticker"] in analysis.BANK_MONITOR_TICKERS:
-        rec["bank"] = {"url": analysis.BANK_MONITOR,
-                       "covered": entry["ticker"] in analysis.BANK_MONITOR_TICKERS}
+    if sic in analysis.BANK_SIC or entry["ticker"] in analysis.EXTRA_BANK_TICKERS:
+        rec["bank"] = True
     return rec
 
 

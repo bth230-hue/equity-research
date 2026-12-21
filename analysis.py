@@ -15,9 +15,8 @@ MIN_PEERS = 3
 MARGIN_BAND = 0.01     # 1 percentage point, for margins and returns
 LEVERAGE_BAND = 0.25   # 0.25x, for leverage ratios
 BANK_SIC = {"6021", "6022", "6029", "6035", "6036"}
-BANK_MONITOR = "https://bth230-hue.github.io/regional-bank-monitor/"
-# Tickers of the parents covered by Regional Bank Monitor.
-BANK_MONITOR_TICKERS = {"RF", "CFG", "KEY", "MTB", "HBAN", "FITB", "FCNCA", "ZION", "FHN", "EWBC", "PNFP", "WAL"}
+# Bank holding companies treated as banks even when their SIC code is not a bank code.
+EXTRA_BANK_TICKERS = {"RF", "CFG", "KEY", "MTB", "HBAN", "FITB", "FCNCA", "ZION", "FHN", "EWBC", "PNFP", "WAL"}
 
 
 def latest(company, key):

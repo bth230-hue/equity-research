@@ -8,7 +8,6 @@ A static research site for S&P 500 companies, built from SEC EDGAR XBRL filings.
 - **Financial flags** by rule, with the figures behind each: revenue up while operating margin falls (by 0.5 points or more), net income up while free cash flow falls (by 5% or more), total debt growing more than 5 points faster than EBITDA, diluted EPS growing more than 5 points faster than net income (buybacks), and interest coverage down two periods in a row. Each view (annual, quarterly) has its own flags.
 - **Credit**: total debt, cash, net debt, leverage, interest coverage and debt maturities by year where the 10-K tags them.
 - **Filings timeline**: 10-K, 10-Q and 8-K earnings releases (Item 2.02) from the last three years, linked to EDGAR.
-- Banks link to the [Regional Bank Monitor](https://bth230-hue.github.io/regional-bank-monitor/) for deposit, credit and capital measures.
 
 No stock prices yet (phase 1).
 

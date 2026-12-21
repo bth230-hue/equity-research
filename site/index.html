@@ -158,7 +158,7 @@ footer{padding:14px 0 28px;color:var(--muted);font-size:12px}
 <body>
 <header><div>
  <a class="brand" href="#/"><svg viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="15" width="5" height="10" rx="1.5" fill="#bdedde"/><rect x="11.5" y="9" width="5" height="16" rx="1.5" fill="#bdedde"/><rect x="21" y="3" width="5" height="22" rx="1.5" fill="#bdedde"/></svg>Equity Research Lookup</a>
- <nav><a href="#/">Search</a><a href="#/screen">Screener</a><a href="#/about">About &amp; methodology</a><a href="https://bth230-hue.github.io/regional-bank-monitor/">Regional Bank Monitor</a></nav>
+ <nav><a href="#/">Search</a><a href="#/screen">Screener</a><a href="#/about">About &amp; methodology</a></nav>
 </div></header>
 <main id="app"><p class="top dim">Loading…</p></main>
 <footer id="foot"></footer>
@@ -169,7 +169,6 @@ footer{padding:14px 0 28px;color:var(--muted);font-size:12px}
 <aside id="srcpanel" hidden role="dialog" aria-labelledby="srcTitle"><button class="x" aria-label="Close source">×</button><div id="srcBody"></div></aside>
 <script>
 "use strict";
-const BANK_MONITOR = "https://bth230-hue.github.io/regional-bank-monitor/";
 const state = {index: null, summary: null, metrics: [], cache: {}, freq: "annual", metric: "revenue", rivals: {}, history: "all"};
 const app = document.getElementById("app");
 const tip = document.getElementById("tip");
@@ -493,7 +492,6 @@ function showAbout(){
       <li>Values must be finite and possible (no margin above 100%, no negative revenue, cash or debt). Anything else shows as <i>not reported</i>; nothing is estimated.</li>
       <li>Financial flags apply five fixed rules to each view and show the figures behind them.</li>
       <li>Peers share the GICS sub-industry. When fewer than three other companies do, the group falls back to the GICS industry, then to the SIC code (4, 3, then 2 digits). Each page names the grouping used. The company is excluded from its own median, and no rank is shown when no peer reports a metric.</li>
-      <li>Banks link to the <a href="${BANK_MONITOR}">Regional Bank Monitor</a> for deposit, credit and capital measures.</li>
      </ul></section>
     </div>`;
 }
@@ -507,7 +505,7 @@ async function showCompany(t){
   catch (e) { app.innerHTML = '<p class="top">Could not load ' + esc(t) + '.</p>'; return; }
   document.title = `${c.ticker} · ${c.name} | Equity Research Lookup`;
   const hasData = (c.annual||[]).length || (c.quarterly||[]).length;
-  const bank = c.bank ? `<div class="banner">${c.bank.covered ? `${esc(c.name)} is covered by the <a href="${BANK_MONITOR}">Regional Bank Monitor</a>, which tracks deposits, credit quality and capital from FDIC call reports.` : `For bank measures such as deposits, credit quality and capital, see the <a href="${BANK_MONITOR}">Regional Bank Monitor</a>.`} Margin, ROIC and EBITDA leverage measures do not describe banks and show as not meaningful.</div>` : "";
+  const bank = c.bank ? `<div class="banner">Margin, ROIC and EBITDA leverage measures do not describe banks and show as not meaningful.</div>` : "";
   app.innerHTML = `<div class="top">
     <span class="caps">${esc(c.sector)}${c.industry?" · "+esc(c.industry):""}</span>
     <h1>${esc(c.name)} <span class="dim" style="font:600 20px/1 -apple-system,sans-serif">${esc(c.ticker)}</span></h1>

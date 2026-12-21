@@ -835,7 +835,7 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(a["gics_industry"], "Semiconductors & Semiconductor Equipment")
             self.assertIsNotNone(a["notes"]["annual"]["revenue"])
             self.assertEqual(set(a["notes"]["annual"]), set(F.METRIC_KEYS))
-            self.assertEqual(json.loads((out / "companies" / "CCC.json").read_text())["bank"]["url"], analysis.BANK_MONITOR)
+            self.assertIs(json.loads((out / "companies" / "CCC.json").read_text())["bank"], True)
             s = json.loads((out / "summary.json").read_text())
             self.assertEqual((s["companies"], s["complete"]), (3, 2))
             self.assertEqual((s["non_financial"], s["non_financial_complete"]), (2, 2))
