@@ -96,6 +96,29 @@ def peer_table(company, peers, by_ticker):
     return rows
 
 
+# Peer medians the scenario tab shows beside each projected line, for the latest fiscal year and
+# the latest trailing twelve months, so they match the starting point the reader picks.
+SCENARIO_KEYS = ["revenue", "revenue_growth", "operating_margin", "operating_income", "ebitda", "fcf", "net_debt",
+                 "net_debt_to_ebitda", "interest_coverage", "capex_to_revenue", "tax_rate"]
+
+
+def scenario_medians(peers, by_ticker):
+    out = {}
+    for freq in ("annual", "ttm"):
+        meds = {}
+        for key in SCENARIO_KEYS:
+            vals = []
+            for t in peers:
+                rows = by_ticker[t].get(freq) or []
+                v = rows[-1]["metrics"].get(key, {}).get("v") if rows else None
+                if v is not None:
+                    vals.append(v)
+            if vals:
+                meds[key] = {"median": median(vals), "n": len(vals)}
+        out[freq] = meds
+    return out
+
+
 # --- formatting for notes -------------------------------------------------------------------
 
 def money(v, extra=0):

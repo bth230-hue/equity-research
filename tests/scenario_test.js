@@ -1,0 +1,94 @@
+// Checks of the scenario math in site/scenario.js. Run: node tests/scenario_test.js
+// (tests/test_scenario.py runs it as part of the unittest suite).
+"use strict";
+const assert = require("assert");
+const path = require("path");
+const S = require(path.join(__dirname, "..", "site", "scenario.js"));
+
+const close = (a, b, msg) => assert.ok(Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b)), `${msg}: ${a} != ${b}`);
+const row = (end, m) => ({end, metrics: Object.fromEntries(Object.entries(m).map(([k, v]) => [k, {v}]))});
+const company = {
+  annual: [
+    row("2022-12-31", {revenue: 900, total_debt: 400}),
+    row("2023-12-31", {revenue: 1000, revenue_growth: 0.10, operating_margin: 0.18, d_and_a: 50, capex_to_revenue: 0.06, tax_rate: 0.20, total_debt: 400, interest_expense: 20}),
+    row("2024-12-31", {revenue: 1100, revenue_growth: 0.10, operating_margin: 0.20, d_and_a: 55, capex_to_revenue: 0.05, tax_rate: 0.25, total_debt: 500, interest_expense: 27}),
+    row("2025-12-31", {revenue: 1250, revenue_growth: 0.13, operating_margin: 0.22, d_and_a: 62.5, capex_to_revenue: 0.04, tax_rate: 0.30, total_debt: 700,
+      interest_expense: 36, operating_income: 275, cash: 100, net_debt: 600, ebitda: 337.5, capex: 50, fcf: 200}),
+  ],
+  ttm: [row("2026-09-30", {revenue: 1300, operating_income: 290, cash: 120, net_debt: 580, d_and_a: 65})],
+};
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+test("base inputs are three-year averages", () => {
+  const b = S.baseInputs(company);
+  close(b.g.v, 0.11, "growth"); close(b.m.v, 0.20, "margin");
+  close(b.da.v, 0.05, "D&A % of revenue"); close(b.cx.v, 0.05, "capex"); close(b.tx.v, 0.25, "tax");
+  close(b.dd.v, 100, "debt change per year over three years");
+  // Rates: 20/400, 27/450, 36/600
+  close(b.r.v, (0.05 + 0.06 + 0.06) / 3, "interest rate");
+});
+
+test("missing history falls back and says so", () => {
+  const b = S.baseInputs({annual: [row("2025-12-31", {revenue: 10, operating_margin: 0.1})]});
+  assert.strictEqual(b.tx.v, 0.21); assert.ok(b.tx.note.includes("statutory"));
+  assert.strictEqual(b.r.v, 0.05); assert.strictEqual(b.dd.v, 0); assert.strictEqual(b.g.v, 0);
+});
+
+test("one projected year, line by line", () => {
+  const s = S.start(company, "annual");
+  assert.strictEqual(s.debt, 700); assert.deepStrictEqual(s.missing, []);
+  const [y] = S.project(s, {g: 0.10, m: 0.20, da: 0.05, cx: 0.04, tx: 0.25, dd: 100, r: 0.05}, 1);
+  close(y.revenue, 1375, "revenue"); close(y.operating_income, 275, "operating income");
+  close(y.ebitda, 343.75, "EBITDA"); close(y.debt, 800, "debt");
+  close(y.interest, 37.5, "interest on average debt"); close(y.tax, (275 - 37.5) * 0.25, "tax");
+  close(y.fcf, 343.75 - 37.5 - 59.375 - 55, "free cash flow");
+  close(y.net_debt, 700, "net debt rises by the new borrowing");
+  close(y.net_debt_to_ebitda, 700 / 343.75, "leverage"); close(y.interest_coverage, 275 / 37.5, "coverage");
+  assert.deepStrictEqual(y.watch, []);
+});
+
+test("years compound and debt never goes below zero", () => {
+  const s = S.start(company, "annual");
+  const ys = S.project(s, {g: 0.10, m: 0.20, da: 0, cx: 0, tx: 0, dd: -500, r: 0.05}, 3);
+  close(ys[2].revenue, 1250 * 1.1 ** 3, "three years of growth");
+  close(ys[0].debt, 200, "year 1 debt"); close(ys[1].debt, 0, "repayment stops at zero");
+  close(ys[1].net_debt, -100, "net debt falls only by what was repaid");
+  close(ys[1].interest, 0.05 * 100, "interest on the average of 200 and 0");
+  assert.strictEqual(ys[2].interest_coverage, null, "no interest: coverage not meaningful");
+});
+
+test("levels lenders watch", () => {
+  const s = S.start(company, "annual");
+  const [y] = S.project(s, {g: -0.5, m: 0.05, da: 0.02, cx: 0, tx: 0.2, dd: 0, r: 0.08}, 1);
+  // revenue 625, OI 31.25, EBITDA 43.75, net debt 600 -> 13.7x; coverage 31.25/56 < 3
+  assert.deepStrictEqual(y.watch, ["leverage", "coverage"]);
+  const [z] = S.project(s, {g: 0, m: -0.1, da: 0.02, cx: 0, tx: 0, dd: 0, r: 0.05}, 1);
+  assert.strictEqual(z.net_debt_to_ebitda, null); assert.ok(z.watch.includes("leverage"), "negative EBITDA with net debt");
+});
+
+test("TTM start and presets", () => {
+  const s = S.start(company, "ttm");
+  assert.strictEqual(s.end, "2026-09-30"); assert.strictEqual(s.debt, 700);
+  const p = S.presets(S.baseInputs(company));
+  close(p.down.inputs.g, 0.01, "downside growth"); close(p.down.inputs.m, 0.17, "downside margin");
+  close(p.up.inputs.g, 0.21, "upside growth"); close(p.up.inputs.m, 0.22, "upside margin");
+  close(p.up.inputs.tx, p.base.inputs.tx, "other inputs unchanged");
+});
+
+test("link encoding round-trips", () => {
+  const inp = {g: 0.125, m: 0.2, da: 0.05, cx: 0.04, tx: 0.21, dd: -250e6, r: 0.0475};
+  const text = S.encode(inp);
+  assert.strictEqual(text, "g:12.5,m:20,da:5,cx:4,tx:21,dd:-250,r:4.75");
+  const back = S.decode(text, {});
+  for (const k of Object.keys(inp)) close(back[k], inp[k], k);
+  assert.strictEqual(S.decode("g:abc,zz:5", {g: 0.1}).g, 0.1, "bad values keep the fallback");
+});
+
+let failed = 0;
+for (const [name, fn] of tests) {
+  try { fn(); console.log("ok   " + name); }
+  catch (e) { failed++; console.log("FAIL " + name + "\n     " + e.message); }
+}
+console.log(`${tests.length - failed}/${tests.length} scenario tests passed`);
+process.exit(failed ? 1 : 0);

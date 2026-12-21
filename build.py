@@ -271,6 +271,7 @@ def finish(companies):
             "basis": g["basis"], "label": g["label"], "name": g["name"], "tried": g["tried"],
             "tickers": [{"ticker": t, "name": by_ticker[t]["name"]} for t in g["tickers"]],
             "rows": rows,
+            "scenario": analysis.scenario_medians(g["tickers"], by_ticker),
         }
         c["notes"] = analysis.all_notes(c, rows, g)
         c["flags"] = analysis.financial_flags(c)

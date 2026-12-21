@@ -155,7 +155,7 @@ TTM_METRICS = ["revenue_cagr_3y", "ebitda_margin", "roic", "net_debt_to_ebitda",
 EBITDA_DEF = "operating income + reported D&A (not company-adjusted)"
 # Definitions shown with a metric wherever it appears.
 METRIC_HINTS = {"net_debt_to_ebitda": "EBITDA = " + EBITDA_DEF, "ebitda_margin": "EBITDA = " + EBITDA_DEF}
-EXTRA_KEYS = ["gross_profit", "operating_income", "ebitda", "net_debt", "d_and_a"]
+EXTRA_KEYS = ["gross_profit", "operating_income", "ebitda", "net_debt", "d_and_a", "tax_rate"]
 
 NOT_REPORTED = "not reported"
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -1117,7 +1117,21 @@ def build_period(facts, end, fl, ep, bal, prev_bal, ttm):
             m["interest_coverage"]["label"] = "cash interest paid"
 
     m["roic"] = roic(t_oi, ttm.get("income_tax"), ttm.get("pretax_income"), bal, prev_bal, basis, ebit_name)
+    m["tax_rate"] = tax_rate(ttm.get("income_tax"), ttm.get("pretax_income"), basis)
     return validate(m)
+
+
+def tax_rate(tax, pretax, basis=""):
+    """Effective tax rate (income tax / pretax income); used as the scenario's tax input.
+    Kept only when pretax income is positive and the rate is within 0-50%."""
+    if tax is None or pretax is None:
+        return missing()
+    if pretax <= 0:
+        return missing("not meaningful (pretax income is zero or negative)")
+    rate = tax / pretax
+    if not 0 <= rate <= 0.5:
+        return missing("not meaningful (effective rate outside 0-50%)")
+    return ok(rate, f"income tax / pretax income{basis}")
 
 
 def nearby_long_term(facts, end):
