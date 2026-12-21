@@ -153,6 +153,9 @@ footer{padding:14px 0 28px;color:var(--muted);font-size:12px}
 .scin input[type=number]{width:104px;padding:6px 8px;border:1px solid #bacbce;border-radius:6px;background:var(--surface);text-align:right}
 .scin small{display:block;margin-top:2px}
 .illus{font-weight:600}
+.scchart svg{display:block;width:100%;height:auto}
+table.heat{width:auto}table.heat th,table.heat td{padding:8px 14px;text-align:right}table.heat td{color:#191919;border:2px solid var(--surface)}
+table.heat td.here{outline:2px solid var(--ink);outline-offset:-3px;font-weight:700}table.heat th.cur{color:var(--sea)}
 .scpre{list-style:none;margin:2px 0 0;padding:0;font-size:13px;color:var(--muted)}.scpre li.on{color:var(--ink)}.scpre li.on::before{content:"▸ ";color:var(--sea)}
 .sctbl td.lw{color:var(--warn);font-weight:650}
 .sctbl th.yr,.sctbl td.yr{background:var(--faint)}
@@ -263,7 +266,7 @@ function readView(q){
   state.history = q.get("h") === "latest" ? "latest" : "all";
   state.pmode = q.get("p") === "each" ? "each" : "common";
   state.tab = q.get("tab") === "scenario" ? "scenario" : "overview";
-  state.scen = {basis: q.get("sb") === "ttm" ? "ttm" : "annual", years: Math.min(3, Math.max(1, +q.get("sy") || 3)),
+  state.scen = {basis: q.get("sb") === "annual" ? "annual" : "ttm", years: Math.min(3, Math.max(1, +q.get("sy") || 3)),
     preset: ["down", "long", "up"].includes(q.get("sp")) ? q.get("sp") : "base", inputs: q.get("si") || ""};
 }
 function route(){
@@ -470,6 +473,8 @@ function showHome(){
      <section class="panel"><h2>Screens</h2>
       <p class="dim">One click opens the screener with the filters set; adjust them from there.</p>
       <ul class="releases">${PRESETS.map(p => `<li style="grid-template-columns:200px 1fr"><a href="${esc(presetHref(p))}"><b>${esc(p.label)}</b></a><span class="dim">${esc(p.what)}</span></li>`).join("")}</ul>
+      <h2 style="margin-top:18px">Try a downside scenario</h2>
+      <p class="dim">Each company page has a Scenario tab: set growth, margin and borrowing, and see when leverage reaches levels lenders watch. <a href="#/HCA?tab=scenario&amp;sp=down">HCA Healthcare, downside case</a>.</p>
       <h2 style="margin-top:18px">Example comparisons</h2>
       <div class="chips">${ex.map(([a, b]) => `<a class="btn" href="#/${a}/vs/${b}?f=annual&m=operating_margin">${a} vs ${b}</a>`).join("")}</div>
      </section>
@@ -615,6 +620,144 @@ const SCEN_DEFS = {
 const SCEN_PEER_INPUT = {g: "revenue_growth", m: "operating_margin", cx: "capex_to_revenue", tx: "tax_rate"};
 const addYears = (end, n) => String(+end.slice(0, 4) + n) + end.slice(4);
 const pctIn = v => +(v * 100).toFixed(2);
+// Scenario ratios carry two decimals, so a value just over a threshold never reads as equal to it.
+const fmtS = (v, kind) => kind === "x" ? v.toFixed(2) + "x" : fmt(v, kind);
+
+const SCEN_CHART = [["net_debt_to_ebitda", "Net debt / EBITDA", "x"], ["revenue", "Revenue", "usd"], ["ebitda", "EBITDA", "usd"],
+  ["fcf", "Free cash flow", "usd"], ["interest_coverage", "Interest coverage", "x"]];
+const HM_AXES = [["y1", "Year 1 revenue change"], ["g", "Revenue growth"], ["m", "Operating margin"], ["da", "D&A % of revenue"],
+  ["cx", "Capex % of revenue"], ["tx", "Tax rate"], ["r", "Interest rate"], ["dd", "Change in debt per year"]];
+const HM_STEP = {y1: 0.05, g: 0.05, m: 0.01, da: 0.01, cx: 0.01, tx: 0.02, r: 0.01};
+const HM_METRICS = [["net_debt_to_ebitda", "Net debt / EBITDA", "x"], ["interest_coverage", "Interest coverage", "x"], ["fcf", "Free cash flow", "usd"]];
+// Diverging fills around the level lenders watch: blue arm (safer), gray midpoint, red arm (past it).
+const HEAT_BLUE = ["#cce3fd", "#9dc8f7", "#6aabf1"], HEAT_RED = ["#fcdcdc", "#f6a9a9", "#ee7070"], HEAT_MID = "#efefef";
+function heatRisk(metric, v){
+  if (v === null || v === undefined) return {fill: HEAT_RED[2], flag: metric === "net_debt_to_ebitda", why: "Not meaningful: EBITDA or interest is zero or negative"};
+  // Signed distance past the level, scaled so 1 = far: positive means past it.
+  const d = metric === "net_debt_to_ebitda" ? (v - 4) / 1.5 : metric === "interest_coverage" ? (3 - v) / 3 : -v / Math.max(1, Math.abs(v)) * 0.5;
+  const past = metric === "net_debt_to_ebitda" ? v > 4 : metric === "interest_coverage" ? v < 3 : v < 0;
+  const a = Math.abs(d), step = a < 0.1 ? -1 : a < 0.4 ? 0 : a < 0.8 ? 1 : 2;
+  const fill = step < 0 ? HEAT_MID : (d > 0 ? HEAT_RED : HEAT_BLUE)[step];
+  const why = metric === "fcf" ? (past ? "Negative free cash flow" : "Positive free cash flow") : past ? "Past the level lenders watch" : "Within the level lenders watch";
+  return {fill, flag: past, why};
+}
+
+// Chart colors: the categorical slots in fixed order (Base, Downside, Prolonged downturn, Upside, your inputs).
+const SC_THEME = {
+  light: {bg: "#ffffff", ink: "#112e39", muted: "#506875", rule: "#dce5e6", warn: "#a63c00", actual: "#506875",
+          series: ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]},
+  dark: {bg: "#15262c", ink: "#e8f0f2", muted: "#9bb0b8", rule: "#2a3d44", warn: "#ffa35c", actual: "#9bb0b8",
+         series: ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b"]},
+};
+const SC_NAMES = {base: "Base", down: "Downside", long: "Prolonged downturn", up: "Upside", custom: "Your inputs"};
+
+// Actual history on the same basis: the start and up to two earlier years.
+function scenHistory(c, st, basis){
+  const rows = c[basis] || [];
+  const out = [];
+  for (let k = 2; k >= 1; k--) {
+    const target = Date.parse(st.end) - k * 365.25 * 864e5;
+    const r = rows.find(x => Math.abs(Date.parse(x.end) - target) <= 20 * 864e5);
+    if (r) out.push(r);
+  }
+  return out.concat(rows.slice(-1));
+}
+
+function scenChartSVG(o, theme, exportMode){
+  const T = SC_THEME[theme];
+  const W = 860, top = exportMode ? 74 : 16, foot = exportMode ? 84 : 28, H = top + 280 + foot, L = 64, Rm = 200, B = H - foot;
+  const [key, label, kind] = SCEN_CHART.find(x => x[0] === o.metric);
+  const hist = o.hist.map(r => ({end: r.end, v: r.metrics[key] ? r.metrics[key].v : null}));
+  const n = hist.length, years = Object.values(o.all)[0].length;
+  const xs = i => L + (W - L - Rm) * (i / Math.max(1, n - 1 + years));
+  const series = Object.entries(o.all).map(([k, ys], i) => ({k, name: SC_NAMES[k], color: T.series[["base", "down", "long", "up", "custom"].indexOf(k)], pts: ys.map(y => y[key])}));
+  const startV = hist.length ? hist[hist.length - 1].v : null;
+  const watchLine = key === "net_debt_to_ebitda" ? 4 : key === "interest_coverage" ? 3 : null;
+  const vals = hist.map(h => h.v).concat(...series.map(s => s.pts)).concat(watchLine === null ? [] : [watchLine]).filter(v => v !== null && isFinite(v));
+  let lo = Math.min(0, ...vals), hi = Math.max(...vals, 0);
+  if (hi === lo) hi = lo + 1;
+  const pad = (hi - lo) * 0.08; hi += pad; if (lo < 0) lo -= pad;
+  const ys = v => top + (B - top) * (1 - (v - lo) / (hi - lo));
+  const tickStep = (() => { const raw = (hi - lo) / 5, p = Math.pow(10, Math.floor(Math.log10(raw))); return [1, 2, 2.5, 5, 10].map(m => m * p).find(s => s >= raw); })();
+  const tickText = v => kind === "x" ? v.toFixed(tickStep < 1 ? 1 : 0) + "x" : money(v);
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif" role="img" aria-label="${esc(label)}: actuals and illustrative scenarios">`;
+  if (exportMode) {
+    svg += `<rect width="${W}" height="${H}" fill="${T.bg}"/>`;
+    svg += `<text x="16" y="28" font-size="18" font-weight="650" fill="${T.ink}">${esc(o.name)} (${esc(o.ticker)}): ${esc(label)}</text>`;
+    svg += `<text x="16" y="50" font-size="13" fill="${T.muted}">${esc(o.subtitle)}</text>`;
+  }
+  for (let t = Math.ceil(lo / tickStep) * tickStep; t <= hi + 1e-9; t += tickStep) {
+    svg += `<line x1="${L}" x2="${W - Rm}" y1="${ys(t)}" y2="${ys(t)}" stroke="${Math.abs(t) < 1e-9 ? T.muted : T.rule}" stroke-width="1"/><text x="${L - 8}" y="${ys(t) + 4}" text-anchor="end" font-size="11" fill="${T.muted}">${esc(tickText(t))}</text>`;
+  }
+  if (watchLine !== null) svg += `<line x1="${L}" x2="${W - Rm}" y1="${ys(watchLine)}" y2="${ys(watchLine)}" stroke="${T.warn}" stroke-width="1.5" stroke-dasharray="5 4"/><text x="${L + 4}" y="${ys(watchLine) - 5}" font-size="11" fill="${T.warn}">⚑ ${watchLine}x: level lenders watch</text>`;
+  const labelsX = [...hist.map(h => (o.basis === "ttm" ? "TTM " : "FY ") + mon(h.end))];
+  for (let y = 1; y <= years; y++) labelsX.push((o.basis === "ttm" ? "TTM " : "FY ") + mon(String(+o.st.end.slice(0, 4) + y) + o.st.end.slice(4)));
+  labelsX.forEach((t, i) => { svg += `<text x="${xs(i)}" y="${B + 18}" text-anchor="middle" font-size="11" fill="${T.muted}">${esc(t)}</text>`; });
+  svg += `<line x1="${xs(n - 1)}" x2="${xs(n - 1)}" y1="${top}" y2="${B}" stroke="${T.rule}" stroke-width="1"/><text x="${xs(n - 1) + 5}" y="${top + 11}" font-size="11" fill="${T.muted}">illustrative →</text>`;
+  const path = pts => pts.map(([x, y], i) => (i ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1)).join(" ");
+  const hp = hist.map((h, i) => h.v === null ? null : [xs(i), ys(h.v)]).filter(Boolean);
+  if (hp.length > 1) svg += `<path d="${path(hp)}" fill="none" stroke="${T.actual}" stroke-width="2"/>`;
+  hp.forEach(([x, y]) => { svg += `<circle cx="${x}" cy="${y}" r="4" fill="${T.actual}" stroke="${T.bg}" stroke-width="2"/>`; });
+  const ends = [];
+  series.forEach(s => {
+    const pts = [startV === null ? null : [xs(n - 1), ys(startV)], ...s.pts.map((v, i) => v === null ? null : [xs(n + i), ys(v)])].filter(Boolean);
+    if (pts.length > 1) svg += `<path d="${path(pts)}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`;
+    pts.slice(1).forEach(([x, y]) => { svg += `<circle cx="${x}" cy="${y}" r="4" fill="${s.color}" stroke="${T.bg}" stroke-width="2"/>`; });
+    const last = s.pts[s.pts.length - 1];
+    if (last !== null) ends.push({y: ys(last), s, v: last});
+  });
+  // End labels, pushed apart so they never overlap.
+  ends.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 15) ends[i].y = ends[i - 1].y + 15;
+  ends.forEach(e => { svg += `<rect x="${W - Rm + 10}" y="${e.y - 5}" width="10" height="10" rx="2" fill="${e.s.color}"/><text x="${W - Rm + 25}" y="${e.y + 4}" font-size="12" fill="${T.ink}">${esc(e.s.name)} ${esc(fmtS(e.v, kind))}</text>`; });
+  if (exportMode) svg += `<text x="16" y="${H - 46}" font-size="11.5" fill="${T.muted}">Illustrative, not a forecast: projections follow mechanically from the stated inputs.</text>${watchLine !== null ? `<text x="16" y="${H - 29}" font-size="11.5" fill="${T.muted}">4x leverage and 3x coverage are general screening levels, not credit ratings or the company's covenants.</text>` : ""}<text x="16" y="${H - 12}" font-size="11.5" fill="${T.muted}">Source: SEC EDGAR XBRL filings; Equity Research Lookup scenario model.</text>`;
+  // Hover bands (screen only).
+  if (!exportMode) labelsX.forEach((t, i) => { const w = (W - L - Rm) / Math.max(1, n - 1 + years); svg += `<rect class="hb" data-i="${i}" x="${xs(i) - w / 2}" y="${top}" width="${w}" height="${B - top}" fill="transparent"/>`; });
+  return svg + "</svg>";
+}
+
+function scenChart(c, st, basis, all){
+  const metric = (document.getElementById("scChartM") || {}).value || "net_debt_to_ebitda";
+  const o = state.scenChart = {c, st, basis, all, metric, hist: scenHistory(c, st, basis), ticker: c.ticker, name: c.name,
+    subtitle: `${basis === "ttm" ? "Trailing-twelve-month" : "Fiscal year"} actuals, then ${Object.values(all)[0].length} illustrative years per scenario`};
+  const dark = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches;
+  const el = document.getElementById("scChart");
+  el.innerHTML = scenChartSVG(o, dark ? "dark" : "light", false);
+  const [key, label, kind] = SCEN_CHART.find(x => x[0] === metric);
+  const n = o.hist.length;
+  const colLabel = i => i < n ? periodLabel(o.hist[i], basis) : `Year ${i - n + 1}`;
+  el.querySelectorAll(".hb").forEach(r => {
+    r.addEventListener("mousemove", e => {
+      const i = +r.dataset.i;
+      const lines = i < n ? [`Actual: ${o.hist[i].metrics[key] && o.hist[i].metrics[key].v !== null ? fmtS(o.hist[i].metrics[key].v, kind) : "not reported"}`]
+        : Object.entries(all).map(([k, ys]) => `${SC_NAMES[k]}: ${ys[i - n][key] === null ? "n/m" : fmtS(ys[i - n][key], kind)}${ys[i - n].watch.length && (key === "net_debt_to_ebitda" || key === "interest_coverage") ? " ⚑" : ""}`);
+      showTip(e, `<b>${esc(colLabel(i))}${i >= n ? ", illustrative" : ""}</b><br>${lines.map(esc).join("<br>")}`);
+    });
+    r.addEventListener("mouseleave", hideTip);
+  });
+  const years = Object.values(all)[0].length;
+  document.getElementById("scChartTbl").innerHTML = `<table><thead><tr><th>${esc(label)}</th>${o.hist.map(h => `<th>${esc(periodLabel(h, basis))}</th>`).join("")}${Array.from({length: years}, (_, i) => `<th class="yr">Year ${i + 1}</th>`).join("")}</tr></thead><tbody>${Object.entries(all).map(([k, ys]) => `<tr><th>${esc(SC_NAMES[k])}</th>${o.hist.map(h => `<td>${h.metrics[key] && h.metrics[key].v !== null ? esc(fmtS(h.metrics[key].v, kind)) : "not reported"}</td>`).join("")}${ys.map(y => `<td class="yr">${y[key] === null ? "n/m" : esc(fmtS(y[key], kind))}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+}
+
+function scenPNG(){
+  const o = state.scenChart;
+  if (!o) return;
+  const svg = scenChartSVG(o, "light", true);
+  const img = new Image();
+  const url = URL.createObjectURL(new Blob([svg], {type: "image/svg+xml;charset=utf-8"}));
+  img.onload = () => {
+    const k = 2, cv = document.createElement("canvas");
+    cv.width = img.width * k; cv.height = img.height * k;
+    const g = cv.getContext("2d"); g.scale(k, k); g.drawImage(img, 0, 0);
+    URL.revokeObjectURL(url);
+    cv.toBlob(b => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(b); a.download = `${o.ticker}-scenario-${o.metric.replace(/_/g, "-")}.png`;
+      document.body.appendChild(a); a.click(); a.remove();
+    }, "image/png");
+  };
+  img.src = url;
+}
 
 function drawScenario(c){
   const el = document.getElementById("scen");
@@ -653,7 +796,7 @@ function drawScenario(c){
 
   el.innerHTML = head + `<section class="panel">
     <div class="controls">
-      <div><label>Start from</label><div class="toggle" role="group" aria-label="Starting point" id="scBasis"><button data-b="annual">Latest fiscal year</button>${(c.ttm || []).length ? '<button data-b="ttm">TTM</button>' : ""}</div></div>
+      <div><label>Start from</label><div class="toggle" role="group" aria-label="Starting point" id="scBasis">${(c.ttm || []).length ? '<button data-b="ttm" title="Trailing twelve months to the latest quarter">TTM</button>' : ""}<button data-b="annual">Latest fiscal year</button></div></div>
       <div><label>Years</label><div class="toggle" role="group" aria-label="Years projected" id="scYears"><button data-y="1">1</button><button data-y="2">2</button><button data-y="3">3</button></div></div>
       <div><label>Preset</label><div class="toggle" role="group" aria-label="Preset" id="scPreset">${Object.entries(presets).map(([k, p]) => `<button data-p="${k}" title="${esc(p.what)}">${esc(p.label)}</button>`).join("")}</div></div>
     </div>
@@ -667,8 +810,26 @@ function drawScenario(c){
   <section class="panel"><h2>Projection <small class="dim" style="font-weight:400;font-size:13px">from ${esc(basisLabel(basis))}, illustrative</small></h2>
     <div class="scroller" id="scTable"></div>
     <p class="dim" id="scSummary" style="margin-top:10px"></p>
-    <p class="dim" style="margin-top:8px"><b class="warn">⚑ Levels lenders watch</b>: net debt above 4x EBITDA, or operating income under 3x interest expense. Loan covenants and credit reviews often use thresholds around these levels; they are reference points, not credit ratings.</p>
+    <p class="dim" id="scRest" style="margin-top:8px"></p>
+    <p class="dim" style="margin-top:8px"><b class="warn">⚑ Levels lenders watch</b>: net debt above 4x EBITDA, or operating income under 3x interest expense. These are general screening levels, not credit ratings and not this company's covenants: a credit agreement defines its own ratio (often on debt and EBITDA as adjusted under that agreement) and its own limit, which can differ, so check the company's filed credit agreement for the terms that bind it.</p>
     <p class="dim" style="margin-top:8px">How it works: revenue grows at the growth input each year (year 1 uses the year 1 revenue change when one is set); operating income, D&amp;A and capex are shares of revenue; EBITDA is operating income + D&amp;A. Debt changes by the input each year (never below zero) and interest is the rate on the average of opening and closing debt. Tax applies to operating income less interest. Free cash flow is EBITDA less interest, tax and capex, with no working capital change. Cash stays at its starting level, so free cash flow is assumed to go to dividends, buybacks or other uses outside the model, and net debt moves only with debt. Base inputs are averages of the last three fiscal years. Peer medians are for the ${c.peers && c.peers.name ? `${esc(c.peers.label)} peer group (${esc(c.peers.name)})` : "peer group"} at each peer's latest ${basis === "ttm" ? "twelve months" : "fiscal year"}. Hover a row name for its formula.</p>
+  </section>
+  <section class="panel"><div class="tblbar"><h2>Scenarios compared <small class="dim" style="font-weight:400;font-size:13px">illustrative</small></h2>
+    <div class="controls" style="margin:0"><div><label for="scChartM">Line</label><select id="scChartM">${SCEN_CHART.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div><button class="btn" id="scPng">Download PNG</button></div></div>
+    <div id="scChart" class="scchart"></div>
+    <details class="miss"><summary>Show as a table</summary><div class="scroller" id="scChartTbl"></div></details>
+  </section>
+  <section class="panel"><h2>Reverse stress test <small class="dim" style="font-weight:400;font-size:13px">what it would take to reach a level lenders watch, holding the other inputs</small></h2>
+    <div class="scroller" id="scStress"></div>
+  </section>
+  <section class="panel"><h2>Sensitivity</h2>
+    <div class="controls">
+      <div><label for="hmRow">Rows</label><select id="hmRow">${HM_AXES.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
+      <div><label for="hmCol">Columns</label><select id="hmCol">${HM_AXES.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
+      <div><label for="hmMetric">Shows</label><select id="hmMetric">${HM_METRICS.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>
+      <div><label for="hmYear">Year</label><select id="hmYear"></select></div>
+    </div>
+    <div class="scroller" id="scHeat"></div>
   </section>`;
 
   const press = () => {
@@ -682,27 +843,82 @@ function drawScenario(c){
     document.getElementById("sc-" + d.key).value = unset ? "" : shown(d, inputs[d.key]);
     document.getElementById("scr-" + d.key).value = unset ? shown(d, inputs.g) : shown(d, inputs[d.key]);
   });
-  const save = () => setParams({sb: basis === "ttm" ? "ttm" : "", sy: sc.years === 3 ? "" : sc.years,
-    sp: preset === "custom" || preset === "base" ? "" : preset, si: preset === "custom" ? S.encode(inputs) : ""});
+  // The page's scenario state follows every change, so leaving the tab and coming back keeps it.
+  const save = () => {
+    sc.preset = preset === "custom" ? "base" : preset; sc.inputs = preset === "custom" ? S.encode(inputs) : "";
+    setParams({sb: basis === "annual" ? "annual" : "", sy: sc.years === 3 ? "" : sc.years,
+      sp: preset === "custom" || preset === "base" ? "" : preset, si: sc.inputs});
+  };
   const draw = () => {
     const ys = S.project(st, inputs, sc.years);
     const actualWatch = S.watch({net_debt_to_ebitda: st.net_debt_to_ebitda, interest_coverage: st.interest_coverage, ebitda: st.ebitda ?? 1, net_debt: st.net_debt});
     const cell = (v, kind, flagged, yr) => {
       const cls = [yr ? "yr" : "", v === null || v === undefined ? "nr" : "", flagged ? "lw" : ""].filter(Boolean).join(" ");
       const attr = (cls ? ` class="${cls}"` : "") + (flagged ? ' title="Level lenders watch"' : "");
-      return v === null || v === undefined ? `<td${attr}>${yr ? "n/m" : "not reported"}</td>` : `<td${attr}>${flagged ? "⚑ " : ""}${esc(fmt(v, kind))}</td>`;
+      return v === null || v === undefined ? `<td${attr}>${yr ? "n/m" : "not reported"}</td>` : `<td${attr}>${flagged ? "⚑ " : ""}${esc(fmtS(v, kind))}</td>`;
     };
     const isFlag = (key, w) => (key === "net_debt_to_ebitda" && w.includes("leverage")) || (key === "interest_coverage" && w.includes("coverage"));
     const yrHead = y => basis === "ttm" ? `TTM ${mon(addYears(st.end, y))}` : `FY ${mon(addYears(st.end, y))}`;
     document.getElementById("scTable").innerHTML = `<table class="sctbl"><thead><tr><th>Line</th><th>Actual<br><small>${esc(basisLabel(basis))}</small></th>${ys.map(y => `<th class="yr">Year ${y.year}<br><small>${esc(yrHead(y.year))}, illustrative</small></th>`).join("")}<th>Peer median<br><small>latest ${basis === "ttm" ? "TTM" : "fiscal year"}</small></th></tr></thead><tbody>${SCEN_ROWS.map(([k, label, kind]) => {
       const pm = peerMed[k];
-      return `<tr><th><span class="def" title="${esc(SCEN_DEFS[k])}">${esc(label)}</span></th>${cell(st[k], kind, isFlag(k, actualWatch))}${ys.map(y => cell(y[k], kind, isFlag(k, y.watch), true)).join("")}${pm ? `<td title="${pm.n} peer${pm.n === 1 ? "" : "s"} reporting">${esc(fmt(pm.median, kind))}</td>` : '<td class="nr">no peers report</td>'}</tr>`;
+      return `<tr><th><span class="def" title="${esc(SCEN_DEFS[k])}">${esc(label)}</span></th>${cell(st[k], kind, isFlag(k, actualWatch))}${ys.map(y => cell(y[k], kind, isFlag(k, y.watch), true)).join("")}${pm ? `<td title="${pm.n} peer${pm.n === 1 ? "" : "s"} reporting">${esc(fmtS(pm.median, kind))}</td>` : '<td class="nr">no peers report</td>'}</tr>`;
     }).join("")}</tbody></table>`;
     const last = ys[ys.length - 1];
     const flagged = ys.filter(y => y.watch.length);
     document.getElementById("scSummary").innerHTML = `In this illustration, revenue reaches ${esc(money(last.revenue))} in year ${last.year}, against ${esc(money(st.revenue))} at the start, and EBITDA ${esc(money(last.ebitda))}. ` +
       (flagged.length ? `<b class="warn">⚑ Year ${flagged.map(y => y.year).join(", ")} ${flagged.length > 1 ? "cross" : "crosses"} a level lenders watch.</b>` : "No projected year crosses a level lenders watch.");
+    const rest = S.impliedRest(c, st, ys[0].revenue);
+    document.getElementById("scRest").innerHTML = rest ? `${Math.abs(rest.change) > 0.25 ? '<b class="warn">⚠ Check year 1 against what is already reported.</b> ' : ""}Year 1 revenue of ${esc(money(ys[0].revenue))} leaves ${esc(money(rest.rest))} for the rest of the fiscal year after ${esc(money(rest.ytd))} reported in the ${rest.quarters} quarter${rest.quarters > 1 ? "s" : ""} through ${esc(mon(rest.through))}${rest.change !== null ? `, a ${esc(Math.abs(rest.change * 100).toFixed(0))}% ${rest.change < 0 ? "fall" : "rise"} from the same period a year earlier (${esc(money(rest.restBefore))})` : ""}. Starting from TTM avoids this.` : "";
+    const all = Object.fromEntries(Object.entries(presets).map(([k, p]) => [k, S.project(st, tidy(p.inputs), sc.years)]));
+    if (preset === "custom") all.custom = ys;
+    scenChart(c, st, basis, all);
+    drawStress(st);
+    drawHeat(st);
   };
+  const drawStress = st0 => {
+    const rv = S.reverse(st0, inputs, sc.years);
+    const pc = v => v === null ? '<td class="nr">n/m</td>' : `<td>${esc((v * 100).toFixed(2))}%</td>`;
+    const rows = [
+      ["Assumed operating margin", rv.map(() => `<td>${esc((inputs.m * 100).toFixed(2))}%</td>`)],
+      ["Operating margin at which net debt / EBITDA reaches 4x", rv.map(r => r.net_debt <= 0 ? '<td class="nr" title="Net cash: leverage cannot reach 4x">net cash</td>' : pc(r.margin_for_leverage))],
+      ["Operating margin at which interest coverage falls to 3x", rv.map(r => pc(r.margin_for_coverage))],
+      ["Projected revenue", rv.map(r => `<td>${esc(money(r.revenue))}</td>`)],
+      ["Revenue at which net debt / EBITDA reaches 4x", rv.map(r => r.revenue_for_leverage === null ? '<td class="nr">n/m</td>' : `<td>${esc(money(r.revenue_for_leverage))} <small class="dim">(${r.revenue_change_for_leverage >= 0 ? "+" : ""}${esc((r.revenue_change_for_leverage * 100).toFixed(1))}% vs ${esc(basisLabel(basis))})</small></td>`)],
+      ["Assumed change in debt per year", rv.map(() => `<td>${esc(money(inputs.dd))}</td>`)],
+      ["Largest yearly borrowing that keeps net debt / EBITDA at or below 4x", rv.map(r => r.max_borrowing === null ? '<td class="nr">n/m</td>' : `<td${r.max_borrowing < inputs.dd ? ' class="lw" title="Below the assumed borrowing"' : ""}>${r.max_borrowing < inputs.dd ? "⚑ " : ""}${esc(money(r.max_borrowing))}</td>`)],
+    ];
+    document.getElementById("scStress").innerHTML = `<table class="sctbl"><thead><tr><th>Year</th>${rv.map(r => `<th class="yr">Year ${r.year}</th>`).join("")}</tr></thead><tbody>${rows.map(([l, cells]) => `<tr><th style="white-space:normal">${esc(l)}</th>${cells.join("")}</tr>`).join("")}</tbody></table>
+      <p class="dim" style="margin-top:8px">Each answer changes one thing and keeps every other input as set above. Margins apply to every projected year; the revenue answer is that year's revenue; borrowing is the same amount each year through that year (a negative figure means repayment is needed). ⚑ marks borrowing above what keeps leverage at 4x.</p>`;
+  };
+  const hm = sc.hm = sc.hm || {row: "y1", col: "m", metric: "net_debt_to_ebitda", year: 1};
+  const niceStep = x => { const p = Math.pow(10, Math.floor(Math.log10(x))); return [1, 2, 2.5, 5, 10].map(m => m * p).find(v => v >= x); };
+  const axisStep = k => k === "dd" ? niceStep(Math.max(debtMax * 1e6 / 10, 1e6)) : (HM_STEP[k] || 0.01);
+  const axisVals = k => {
+    const step = axisStep(k), v = k === "y1" && (inputs.y1 === null || inputs.y1 === undefined) ? inputs.g : inputs[k];
+    const mid = k === "dd" ? v : Math.round(v / step) * step;  // debt centres on the input itself
+    return [-2, -1, 0, 1, 2].map(i => mid + i * step);
+  };
+  const axisText = (k, v) => k === "dd" ? money(v) : (v * 100).toFixed(k === "m" || k === "da" || k === "cx" || k === "r" ? 1 : 0) + "%";
+  const drawHeat = st0 => {
+    if (hm.year > sc.years) hm.year = sc.years;
+    const ys = document.getElementById("hmYear");
+    ys.innerHTML = Array.from({length: sc.years}, (_, i) => `<option value="${i + 1}">Year ${i + 1}</option>`).join("");
+    ["row", "col", "metric", "year"].forEach(k => { document.getElementById("hm" + k[0].toUpperCase() + k.slice(1)).value = hm[k]; });
+    if (hm.row === hm.col) { document.getElementById("scHeat").innerHTML = '<p class="empty">Pick two different inputs.</p>'; return; }
+    const rv = axisVals(hm.row), cv = axisVals(hm.col);
+    const g = S.grid(st0, inputs, hm.row, rv, hm.col, cv, hm.year, hm.metric);
+    const kind = HM_METRICS.find(m => m[0] === hm.metric)[2];
+    const curR = hm.row === "y1" && inputs.y1 === null ? inputs.g : inputs[hm.row], curC = hm.col === "y1" && inputs.y1 === null ? inputs.g : inputs[hm.col];
+    const near = (a, b, k) => Math.abs(a - b) < axisStep(k) / 2;
+    const label = k => HM_AXES.find(a => a[0] === k)[1];
+    document.getElementById("scHeat").innerHTML = `<table class="heat"><thead><tr><th>${esc(label(hm.row))} ↓ / ${esc(label(hm.col))} →</th>${cv.map(v => `<th${near(v, curC, hm.col) ? ' class="cur"' : ""}>${esc(axisText(hm.col, v))}</th>`).join("")}</tr></thead><tbody>${g.map((row, i) => `<tr><th${near(rv[i], curR, hm.row) ? ' class="cur"' : ""}>${esc(axisText(hm.row, rv[i]))}</th>${row.map((v, j) => {
+      const r = heatRisk(hm.metric, v);
+      const here = near(rv[i], curR, hm.row) && near(cv[j], curC, hm.col);
+      return `<td style="background:${r.fill}" class="${here ? "here" : ""}" title="${esc(r.why)}">${r.flag ? "⚑ " : ""}${v === null ? "n/m" : esc(fmtS(v, kind))}</td>`;
+    }).join("")}</tr>`).join("")}</tbody></table>
+      <p class="dim" style="margin-top:8px">${esc(HM_METRICS.find(m => m[0] === hm.metric)[1])} in year ${hm.year}, illustrative, with every other input as set above. The outlined cell is closest to the current inputs. Color shows distance from the level lenders watch: blue on the safer side, red past it, gray near it; ⚑ marks cells past it.${hm.row === "y1" || hm.col === "y1" ? " Year 1 revenue change applies to year 1 only; later years grow at the revenue growth input." : ""}</p>`;
+  };
+  ["Row", "Col", "Metric", "Year"].forEach(k => document.getElementById("hm" + k).addEventListener("change", e => { hm[k.toLowerCase()] = k === "Year" ? +e.target.value : e.target.value; drawHeat(st); }));
   const setPreset = p => { preset = p; inputs = tidy(presets[p].inputs); fill(); press(); save(); draw(); };
   S.INPUTS.forEach(d => {
     const num = document.getElementById("sc-" + d.key), rng = document.getElementById("scr-" + d.key);
@@ -721,8 +937,10 @@ function drawScenario(c){
   document.querySelectorAll("#scYears button").forEach(b => b.addEventListener("click", () => { sc.years = +b.dataset.y; press(); save(); draw(); }));
   document.querySelectorAll("#scBasis button").forEach(b => b.addEventListener("click", () => {
     sc.basis = b.dataset.b; sc.preset = preset === "custom" ? "base" : preset; sc.inputs = preset === "custom" ? S.encode(inputs) : "";
-    setParams({sb: sc.basis === "ttm" ? "ttm" : ""}); drawScenario(c);
+    setParams({sb: sc.basis === "annual" ? "annual" : ""}); drawScenario(c);
   }));
+  document.getElementById("scChartM").addEventListener("change", () => { const o = state.scenChart; if (o) scenChart(o.c, o.st, o.basis, o.all); });
+  document.getElementById("scPng").addEventListener("click", scenPNG);
   fill(); press(); draw();
 }
 

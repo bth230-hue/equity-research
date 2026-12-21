@@ -103,6 +103,46 @@ test("link encoding round-trips", () => {
   assert.strictEqual(S.decode("g:12.5", {y1: -0.1}).y1, null, "a link without y1 follows growth");
 });
 
+test("reverse stress test: margin, revenue and borrowing at the levels lenders watch", () => {
+  const s = S.start(company, "annual");  // revenue 1250, net debt 600, debt 700
+  const inp = {g: 0, y1: -0.10, m: 0.20, da: 0.05, cx: 0.04, tx: 0.25, dd: 100, r: 0.05};
+  const [r1, r2] = S.reverse(s, inp, 2);
+  // Year 1: revenue 1125, net debt 700, EBITDA 1125 x 25% = 281.25
+  close(r1.margin_for_leverage, 700 / (4 * 1125) - 0.05, "margin at 4x");
+  const at = S.project(s, {...inp, m: r1.margin_for_leverage}, 1)[0];
+  close(at.net_debt_to_ebitda, 4, "projecting at that margin gives exactly 4x");
+  close(r1.margin_for_coverage, 3 * 0.05 * 750 / 1125, "margin at 3x coverage");
+  close(S.project(s, {...inp, m: r1.margin_for_coverage}, 1)[0].interest_coverage, 3, "projecting at that margin gives exactly 3x");
+  close(r1.revenue_for_leverage, 700 / (4 * 0.25), "revenue at 4x"); close(r1.revenue_change_for_leverage, 700 / 1250 - 1, "as a change");
+  close(r1.max_borrowing, 4 * 281.25 - 600, "largest year 1 borrowing");
+  close(S.project(s, {...inp, dd: r1.max_borrowing}, 1)[0].net_debt_to_ebitda, 4, "borrowing that much gives exactly 4x");
+  close(S.project(s, {...inp, dd: r2.max_borrowing}, 2)[1].net_debt_to_ebitda, 4, "year 2 at constant borrowing gives exactly 4x");
+  const cash = S.reverse({...s, net_debt: -50, debt: 50}, {...inp, dd: 0}, 1)[0];
+  assert.strictEqual(cash.margin_for_leverage, null, "net cash: no margin reaches 4x");
+});
+
+test("sensitivity grid matches single projections", () => {
+  const s = S.start(company, "annual");
+  const inp = {g: 0.05, y1: null, m: 0.20, da: 0.05, cx: 0.04, tx: 0.25, dd: 0, r: 0.05};
+  const g = S.grid(s, inp, "y1", [-0.1, 0], "m", [0.1, 0.2, 0.3], 1, "net_debt_to_ebitda");
+  assert.strictEqual(g.length, 2); assert.strictEqual(g[0].length, 3);
+  close(g[0][1], 600 / (1125 * 0.25), "y1 -10%, margin 20%");
+  close(g[1][2], 600 / (1250 * 0.35), "y1 0%, margin 30%");
+  const two = S.grid(s, inp, "g", [0.1], "dd", [50], 2, "net_debt");
+  close(two[0][0], 700, "year 2 net debt after two years of 50");
+});
+
+test("implied rest of the fiscal year after reported quarters", () => {
+  const q = (end, rev) => row(end, {revenue: rev});
+  const c = {...company, quarterly: [q("2025-03-31", 300), q("2025-06-30", 310), q("2025-09-30", 320), q("2025-12-31", 320),
+    q("2026-03-31", 330), q("2026-06-30", 340), q("2026-09-30", 350)]};
+  const s = S.start(c, "annual");
+  const r = S.impliedRest(c, s, 1125);
+  assert.strictEqual(r.quarters, 3); close(r.ytd, 1020, "reported so far"); close(r.rest, 105, "left for Q4");
+  close(r.restBefore, 1250 - 930, "same quarter a year earlier"); close(r.change, 105 / 320 - 1, "implied change");
+  assert.strictEqual(S.impliedRest(c, S.start(c, "ttm"), 1125), null, "TTM start: nothing to check");
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok   " + name); }

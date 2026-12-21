@@ -136,6 +136,52 @@
     return w;
   }
 
+
+  // Reverse stress test: for each projected year, holding the other inputs, the operating margin,
+  // revenue and constant yearly borrowing at which net debt / EBITDA reaches 4x, and the margin at
+  // which coverage falls to 3x. Net debt does not depend on revenue or margin (cash is held flat),
+  // and interest does not depend on margin, so each answer is exact.
+  function reverse(s, inp, years) {
+    return project(s, inp, years).map(y => {
+      const nd = y.net_debt, L = WATCH.leverage, unit = inp.m + inp.da;
+      const out = {year: y.year, net_debt: y.net_debt, revenue: y.revenue};
+      out.margin_for_leverage = nd > 0 && y.revenue > 0 ? nd / (L * y.revenue) - inp.da : null;
+      out.margin_for_coverage = y.interest > 0 && y.revenue > 0 ? WATCH.coverage * y.interest / y.revenue : null;
+      out.revenue_for_leverage = nd > 0 && unit > 0 ? nd / (L * unit) : null;
+      out.revenue_change_for_leverage = out.revenue_for_leverage !== null ? out.revenue_for_leverage / s.revenue - 1 : null;
+      // Constant borrowing d each year: net debt in year y = start net debt + y x d (debt cannot go
+      // below zero, which only binds when repaying, below this answer), so d <= (4 x EBITDA - start net debt) / y.
+      out.max_borrowing = y.ebitda > 0 ? (L * y.ebitda - s.net_debt) / y.year : null;
+      return out;
+    });
+  }
+
+  // Sensitivity grid: `metric` in `year` for every pair of row and column input values.
+  function grid(s, inp, rowKey, rowVals, colKey, colVals, year, metric) {
+    return rowVals.map(rv => colVals.map(cv => {
+      const ys = project(s, {...inp, [rowKey]: rv, [colKey]: cv}, year);
+      return ys[year - 1][metric];
+    }));
+  }
+
+  // What year 1 implies for the rest of the fiscal year already partly reported, when the start
+  // is a fiscal year and 10-Qs after it exist: year 1 revenue less revenue reported so far,
+  // against the same quarters a year earlier.
+  function impliedRest(company, s, year1Revenue) {
+    if (s.basis !== "annual") return null;
+    const q = (company.quarterly || []).filter(r => num(val(r, "revenue")));
+    const fyEnd = Date.parse(s.end), day = 864e5;
+    const after = q.filter(r => Date.parse(r.end) > fyEnd && Date.parse(r.end) < fyEnd + 380 * day);
+    if (!after.length || after.length >= 4) return null;
+    const before = after.map(r => q.find(p => Math.abs(Date.parse(r.end) - 365.25 * day - Date.parse(p.end)) <= 20 * day));
+    if (before.some(p => !p)) return null;
+    const ytd = after.reduce((a, r) => a + val(r, "revenue"), 0);
+    const ytdBefore = before.reduce((a, r) => a + val(r, "revenue"), 0);
+    const rest = year1Revenue - ytd, restBefore = s.revenue - ytdBefore;
+    return {through: after[after.length - 1].end, quarters: after.length, ytd, rest, restBefore,
+            change: restBefore > 0 ? rest / restBefore - 1 : null};
+  }
+
   // Link encoding: percent inputs in percent with up to 2 decimals, debt change in $ millions.
   function encode(inp) {
     return INPUTS.filter(d => !d.optional || num(inp[d.key])).map(d => `${d.key}:${+(d.unit === "usd" ? inp[d.key] / 1e6 : inp[d.key] * 100).toFixed(2)}`).join(",");
@@ -153,7 +199,7 @@
     return out;
   }
 
-  const api = {INPUTS, WATCH, STATUTORY_TAX, DEFAULT_RATE, start, baseInputs, presets, project, watch, encode, decode};
+  const api = {INPUTS, WATCH, STATUTORY_TAX, DEFAULT_RATE, start, baseInputs, presets, project, watch, reverse, grid, impliedRest, encode, decode};
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.Scenario = api;
 })(typeof window !== "undefined" ? window : globalThis);
