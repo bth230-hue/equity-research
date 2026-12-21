@@ -71,15 +71,16 @@ TAGS = {
     # Debt: a long-term total including current maturities, or its two halves, plus short-term borrowings.
     "lt_debt_total": [
         "LongTermDebt", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
-        "DebtLongtermAndShorttermCombinedAmount", "DebtInstrumentCarryingAmount", "NotesPayable",
+        "DebtLongtermAndShorttermCombinedAmount", "UnsecuredLongTermDebt",
+        "DebtInstrumentCarryingAmount", "NotesPayable", "LongTermNotesPayable",
     ],
     "lt_debt_noncurrent": [
         "LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations",
-        "LongTermDebtAndFinanceLeaseObligationsNoncurrent", "SeniorLongTermNotes",
+        "LongTermDebtAndFinanceLeaseObligationsNoncurrent", "SeniorLongTermNotes", "LongTermNotesAndLoans",
     ],
     "lt_debt_current": [
         "LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent",
-        "DebtCurrent",
+        "DebtCurrent", "NotesPayableCurrent",
     ],
     "st_debt": ["ShortTermBorrowings", "CommercialPaper", "OtherShortTermBorrowings", "OtherBorrowings"],
 }
@@ -111,6 +112,9 @@ METRICS = [
     ("interest_coverage", "Interest coverage", "x"),
 ]
 METRIC_KEYS = [m[0] for m in METRICS]
+EBITDA_DEF = "operating income + reported D&A (not company-adjusted)"
+# Definitions shown with a metric wherever it appears.
+METRIC_HINTS = {"net_debt_to_ebitda": "EBITDA = " + EBITDA_DEF}
 EXTRA_KEYS = ["gross_profit", "operating_income", "ebitda", "net_debt", "d_and_a"]
 
 NOT_REPORTED = "not reported"
@@ -141,6 +145,7 @@ class Facts:
 
     def __init__(self, companyfacts, debt_override=None):
         self.raw = companyfacts.get("facts", {}).get("us-gaap", {})
+        self.year_ends = set()
         self.debt_override = debt_override or {}  # end -> {"total", "finance", "src", "parts"}
         self.durations = {}   # tag -> {(start, end): val}
         self.instants = {}    # tag -> {end: val}
@@ -357,6 +362,20 @@ class Facts:
 
 
 DEBT_BELOW_INTEREST = "failed check (total debt is below one year of interest expense, so a debt line is probably missing; check the balance sheet)"
+MAX_IMPLIED_RATE = 0.12
+NEARBY_DAYS = 400
+
+
+def current_only_reason(when, value):
+    return (f"failed check (only short-term or current debt is tagged at this date, while {fmt_usd(value)} of "
+            f"long-term debt is tagged at {when}, so the long-term line is missing here; check the balance sheet)")
+
+
+def fmt_usd(v):
+    for div, unit in ((1e9, "B"), (1e6, "M")):
+        if abs(v) >= div:
+            return f"${v / div:.1f}{unit}"
+    return f"${v:,.0f}"
 def restore_lost_year(dur, annual_keys, filed, history):
     """A 10-K that tags the full-year amount with a three-month context can leave companyfacts
     with no full-year fact at all, because the SEC keeps one fact per calendar frame (L3Harris
@@ -505,12 +524,13 @@ def balances(facts, end):
     """Balance-sheet values at `end`. Returns name -> (value, src)."""
     get = lambda tag: (facts.instant(tag, end), None)
     out = {"cash": pick(facts, ["cash"], get), "equity": pick(facts, ["equity"], get)}
-    out["total_debt"] = total_debt(get)
-    out["finance_debt"], out["debt_parts"] = 0, None
+    v, src, parts = total_debt(get)
+    out["total_debt"] = (v, src)
+    out["finance_debt"], out["debt_parts"], out["debt_components"] = 0, None, parts
     o = facts.debt_override.get(end)
     if o:
         out["total_debt"] = (o["total"], o["src"])
-        out["finance_debt"], out["debt_parts"] = o["finance"], o["parts"]
+        out["finance_debt"], out["debt_parts"], out["debt_components"] = o["finance"], o["parts"], None
     return out
 
 
@@ -519,14 +539,21 @@ DEBT_PAIRS = {
     "LongTermDebtNoncurrent": "LongTermDebtCurrent",
     "LongTermDebtAndCapitalLeaseObligations": "LongTermDebtAndCapitalLeaseObligationsCurrent",
     "LongTermDebtAndFinanceLeaseObligationsNoncurrent": "LongTermDebtAndFinanceLeaseObligationsCurrent",
+    "LongTermNotesAndLoans": "NotesPayableCurrent",
 }
 # Totals that already include short-term borrowings.
 ALL_DEBT_TOTALS = ["DebtLongtermAndShorttermCombinedAmount", "DebtAndCapitalLeaseObligations"]
+# Tags that carry long-term debt (alone or within a total).
+# Convertible notes count even when current: a whole issue due within a year is all the debt.
+OTHER_DEBT_TAGS = ("ConvertibleNotesPayable", "ConvertibleDebtNoncurrent", "ConvertibleLongTermNotesPayable",
+                   "ConvertibleDebtCurrent", "ConvertibleNotesPayableCurrent", "SeniorNotes", "UnsecuredDebt", "SecuredDebt", "SubordinatedDebt")
+LONG_TERM_TAGS = set(TAGS["lt_debt_total"] + TAGS["lt_debt_noncurrent"] + ALL_DEBT_TOTALS) | set(OTHER_DEBT_TAGS)
 
 
-# Instrument-level tags: often the principal (face) amount rather than the carrying value, so
+# Instrument-level tags: often the principal (face) amount rather than the carrying value, or
+# (LongTermNotesPayable) the noncurrent part in some years and the total in others, so
 # they are used only when no balance-sheet total is at least half as large (PulteGroup, Host).
-SECONDARY_DEBT = ("DebtInstrumentCarryingAmount", "NotesPayable")
+SECONDARY_DEBT = ("DebtInstrumentCarryingAmount", "NotesPayable", "LongTermNotesPayable")
 
 
 def debt_candidates(get):
@@ -563,24 +590,77 @@ def debt_candidates(get):
         primary.append(other + st)
     if not primary and not secondary and st:
         primary.append(st)
+    # A current-only or zero candidate never stands in for total debt when long-term debt is tagged.
+    if any(v for c in primary + secondary for t, v in c if t in LONG_TERM_TAGS):
+        primary = [c for c in primary if has_long_term(c)]
     return primary, secondary
 
 
-def total_debt(get):
+def has_long_term(parts):
+    return any(t in LONG_TERM_TAGS for t, _ in parts)
+
+
+def debt_size(parts):
+    return sum(v for _, v in parts)
+
+
+def debt_src(parts):
+    src = " + ".join(tag_src(t) for t, _ in parts)
+    if len(parts) == 1 and parts[0][0] in TAGS["lt_debt_noncurrent"]:
+        src += " (no current portion reported)"
+    return src
+
+
+def pick_debt(primary, secondary):
     """The most complete total among the candidates: a small instrument line (Marriott's
     LongTermDebt of $23M) never wins over a fuller balance-sheet total."""
-    primary, secondary = debt_candidates(get)
-    size = lambda parts: sum(v for _, v in parts)
-    best = max(primary, key=size) if primary else None  # first of equal totals wins
-    alt = max(secondary, key=size) if secondary else None
-    if alt and (best is None or size(best) < 0.5 * size(alt)):
+    best = max(primary, key=debt_size) if primary else None  # first of equal totals wins
+    alt = max(secondary, key=debt_size) if secondary else None
+    if alt and (best is None or debt_size(best) < 0.5 * debt_size(alt)):
         best = alt
-    if best is None:
-        return None, None
-    src = " + ".join(tag_src(t) for t, _ in best)
-    if len(best) == 1 and best[0][0] in TAGS["lt_debt_noncurrent"]:
-        src += " (no current portion reported)"
-    return size(best), src
+    return best
+
+
+def total_debt(get):
+    best = pick_debt(*debt_candidates(get))
+    return (debt_size(best), debt_src(best), best) if best else (None, None, None)
+
+
+def debt_combinations(get):
+    """Wider set of debt totals tried when the chosen one fails the implied-rate check: every
+    candidate, plus each long-term candidate with short-term borrowings, current maturities or
+    instrument-level debt it does not already contain. Sorted from smallest, so the least
+    inclusive total that passes is the one used."""
+    primary, secondary = debt_candidates(get)
+    val = lambda tag: get(tag)[0]
+    base = primary + secondary
+    extras = [[(t, val(t))] for t in TAGS["st_debt"] + TAGS["lt_debt_current"] if val(t)]
+    other = other_debt(get)
+    if other:
+        extras.append(other)
+    combos = list(base)
+    for c in base:
+        if not has_long_term(c):
+            continue
+        tags = {t for t, _ in c}
+        current_in = tags & set(TAGS["lt_debt_current"] + TAGS["st_debt"])
+        for e in extras:
+            etags = {t for t, _ in e}
+            if etags & tags:
+                continue
+            # DebtCurrent includes short-term borrowings and current maturities: never stack them.
+            if "DebtCurrent" in etags | tags and (etags | tags) & (set(TAGS["st_debt"]) | set(TAGS["lt_debt_current"])) - {"DebtCurrent"}:
+                continue
+            if current_in and etags <= set(TAGS["lt_debt_current"]):
+                continue  # one current portion only
+            combos.append(c + e)
+    seen, out = set(), []
+    for c in sorted(combos, key=debt_size):
+        key = tuple(sorted(t for t, _ in c))
+        if key not in seen:
+            seen.add(key)
+            out.append(c)
+    return out
 
 
 def other_debt(get):
@@ -664,13 +744,7 @@ def build_period(facts, end, fl, ep, bal, prev_bal, ttm):
     if m["interest_expense"]["v"] is None:
         m["interest_expense"] = missing(interest_reason(facts, end))
     year_int = ttm.get("interest_expense")
-    # A reported zero stands (the company may have repaid its debt during the year).
-    if (bal["total_debt"][0] and year_int and bal["total_debt"][0] < year_int
-            and facts.sic[:2] not in ("60", "61", "62")):
-        # Debt smaller than a year of interest on it means a debt line is missing.
-        m["total_debt"] = missing(DEBT_BELOW_INTEREST, bal["total_debt"][1])
-        m["total_debt"]["rejected"] = bal["total_debt"][0]
-        bal = dict(bal, total_debt=(None, None))
+    bal = check_debt(facts, end, m, bal, prev_bal, year_int)
     debt, cash = bal["total_debt"][0], bal["cash"][0]
     finance = bal.get("finance_debt", 0)
     if bal.get("debt_parts"):
@@ -687,13 +761,14 @@ def build_period(facts, end, fl, ep, bal, prev_bal, ttm):
         # Companies that report no operating income line: EBIT = pretax income + interest expense.
         t_oi, ebit_name = ttm["pretax_income"] + t_int, "EBIT (pretax income + interest expense)"
     ebitda = t_oi + t_da if t_oi is not None and t_da is not None else None
-    m["ebitda"] = ok(ebitda, f"{ebit_name} + depreciation and amortization{basis}") if ebitda is not None else missing()
+    ebitda_def = EBITDA_DEF if ebit_name == "operating income" else f"{ebit_name} + reported D&A (not company-adjusted)"
+    m["ebitda"] = ok(ebitda, f"EBITDA: {ebitda_def}{basis}") if ebitda is not None else missing()
     if net_debt is None or ebitda is None:
         m["net_debt_to_ebitda"] = missing()
     elif ebitda <= 0:
         m["net_debt_to_ebitda"] = missing("not meaningful (EBITDA is zero or negative)")
     else:
-        m["net_debt_to_ebitda"] = ok(net_debt / ebitda, f"({nd_src}) / EBITDA{basis}")
+        m["net_debt_to_ebitda"] = ok(net_debt / ebitda, f"({nd_src}) / EBITDA [{ebitda_def}]{basis}")
     cash_paid = False
     if t_int is None and fl["interest_expense"][0] is None and ttm.get("interest_paid") is not None:
         # Only cash interest paid is tagged: use it for coverage, labelled.
@@ -711,6 +786,75 @@ def build_period(facts, end, fl, ep, bal, prev_bal, ttm):
 
     m["roic"] = roic(t_oi, ttm.get("income_tax"), ttm.get("pretax_income"), bal, prev_bal, basis, ebit_name)
     return validate(m)
+
+
+def nearby_long_term(facts, end):
+    """(date, value) of the closest period end within 400 days where long-term debt is tagged
+    with a positive value (the largest such tag at that date)."""
+    best = None
+    for t in LONG_TERM_TAGS:
+        if not facts.has(t):
+            continue
+        facts._load(t)
+        for e, val in facts.instants[t].items():
+            if not val or val <= 0 or e == end:
+                continue
+            gap = abs(days(e, end))
+            if gap > NEARBY_DAYS:
+                continue
+            if best is None or gap < best[0] or (gap == best[0] and val > best[2]):
+                best = (gap, e, val)
+    return (best[1], best[2]) if best else None
+
+
+def check_debt(facts, end, m, bal, prev_bal, year_int):
+    """Checks on the chosen debt total; returns the balances to use for the ratios.
+
+    1. Current-only or zero: candidates without long-term debt are already dropped in
+       debt_candidates when long-term debt is tagged at the same date. At a quarter-end that is
+       not a fiscal year-end, a current-only value is also rejected when a larger long-term
+       total is tagged at a period end within 400 days: many companies tag their 10-Q debt
+       lines with dimensions or company tags that companyfacts drops (T-Mobile, Baxter, Air
+       Products), leaving only short-term borrowings at quarter-ends.
+    2. Implied interest rate: a year of interest expense over total debt (or the year-ago
+       total, if larger, for debt repaid during the year) above 12% means a debt line is
+       probably missing. Wider combinations of the filing's debt tags are tried, smallest
+       first; if none passes, a value below one year of interest is rejected and any other
+       value is kept with a flag. Banks, lenders and brokers (SIC 60-62) are exempt: their
+       interest expense is mostly on deposits and other funding outside debt."""
+    v, src = bal["total_debt"]
+    parts = bal.get("debt_components")
+    if v is None:
+        return bal
+    if parts is not None and not has_long_term(parts) and end not in facts.year_ends:
+        near = nearby_long_term(facts, end)
+        if near and near[1] > v:
+            m["total_debt"] = missing(current_only_reason(*near), src)
+            m["total_debt"]["rejected"] = v
+            return dict(bal, total_debt=(None, None))
+    # A reported zero stands (the company may have repaid its debt during the year).
+    if not v or not year_int or year_int <= 0 or facts.sic[:2] in ("60", "61", "62"):
+        return bal
+    prev = (prev_bal or {}).get("total_debt", (None,))[0] or 0
+    rate = lambda d: year_int / max(d, prev) if max(d, prev) > 0 else float("inf")
+    if rate(v) <= MAX_IMPLIED_RATE:
+        return bal
+    if parts is not None:
+        get = lambda tag: (facts.instant(tag, end), None)
+        for combo in debt_combinations(get):
+            d = debt_size(combo)
+            if d > v and rate(d) <= MAX_IMPLIED_RATE:
+                new_src = debt_src(combo) + f" (chosen over {src}, which implies a {rate(v):.0%} interest rate)"
+                m["total_debt"] = ok(d, new_src)
+                m["total_debt"]["replaced"] = {"v": v, "src": src}
+                return dict(bal, total_debt=(d, new_src))
+    if v < year_int:
+        m["total_debt"] = missing(DEBT_BELOW_INTEREST, src)
+        m["total_debt"]["rejected"] = v
+        return dict(bal, total_debt=(None, None))
+    m["total_debt"]["flag"] = (f"implied interest rate of {rate(v):.0%} (a year of interest expense over total debt) "
+                               "is above 12%, so a debt line may be missing; check the balance sheet")
+    return bal
 
 
 def invested_capital(bal):
@@ -732,13 +876,16 @@ def roic(oi, tax, pretax, bal, prev_bal, basis, ebit_name="operating income"):
     if ic <= 0:
         return missing("not meaningful (invested capital is zero or negative)")
     rate = ratio(tax, pretax)
-    if rate is not None and pretax > 0 and 0 <= rate <= 0.5:
-        rate_src = "effective tax rate"
+    statutory = not (rate is not None and pretax > 0 and 0 <= rate <= 0.5)
+    if statutory:
+        rate, rate_src = STATUTORY_TAX, "21% US statutory tax rate, used because the effective rate is unavailable or outside 0-50%"
     else:
-        rate, rate_src = STATUTORY_TAX, "21% statutory tax rate (effective rate unavailable or outside 0-50%)"
+        rate_src = f"effective tax rate of {rate:.1%} (income tax / pretax income; the 21% US statutory rate is used when it is unavailable or outside 0-50%)"
     avg = "average " if ic_prev is not None else ""
-    return ok(oi * (1 - rate) / ic,
-              f"{ebit_name}{basis} x (1 - {rate_src}) / {avg}(total debt + equity - cash)")
+    out = ok(oi * (1 - rate) / ic, f"{ebit_name}{basis} x (1 - {rate_src}) / {avg}(total debt + equity - cash)")
+    if statutory:
+        out["label"] = "21% tax"
+    return out
 
 
 # Checks: values must be finite, and ratios must be possible.
@@ -839,6 +986,7 @@ def extract(companyfacts, sic="", debt_override=None):
     facts = Facts(companyfacts, debt_override)
     facts.sic = str(sic or "")
     annual_ends = facts.annual_ends(SPINE_TAGS)
+    facts.year_ends = set(annual_ends)
     annual = []
     prev_bal = None
     for i, end in enumerate(annual_ends):

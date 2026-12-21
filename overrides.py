@@ -12,11 +12,14 @@ total debt, but net debt, net debt / EBITDA and ROIC leave them out.
 
 A component can list "alternatives": other tag and dimension sets tried in order when the
 main one has no value for a period end (companies rename segments or add an axis over the
-years). "forms": ["10-K"] limits a source to values read from that form, for filers that tag
+years). "optional": true marks a component that some periods do not report (a line that
+was later repaid), counted only where present. "forms": ["10-K"] limits a source to values read from that form, for filers that tag
 a line differently in their 10-Qs. For a year-end reported in both, the 10-K value wins.
 
-Parsed values are cached in data/override_facts.json by accession number and ticker.
+Parsed values are cached in data/override_facts.json by accession number, ticker and the
+set of tags read.
 """
+import hashlib
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -86,9 +89,13 @@ def pick_filings(submissions):
 def collect(ticker, cik, submissions, spec, fetch, cache):
     """Values for every component, {"tag|dims": {end: value}}, from recent filings."""
     wanted = {local(src["tag"]) for c in spec["components"] for src in sources(c)}
+    # The key names the tags read, so adding a component re-reads the filings.
+    tags_id = hashlib.sha1(",".join(sorted(wanted)).encode()).hexdigest()[:8]
+    for k in [k for k in cache if k.split("|")[1:2] == [ticker] and not k.endswith("|" + tags_id)]:
+        del cache[k]
     merged = {}
     for form, accession, doc in reversed(pick_filings(submissions)):  # 10-Ks last, newest last: they win
-        key = f"{accession}|{ticker}"
+        key = f"{accession}|{ticker}|{tags_id}"
         if key not in cache:
             url = ARCHIVE.format(cik, accession.replace("-", ""), re.sub(r"\.htm$", "_htm.xml", doc))
             try:
@@ -127,10 +134,13 @@ def debt_by_end(spec, values):
     out = {}
     for end in ends:
         found = [lookup(c, values, end) for c in spec["components"]]
-        if not spec["components"] or any(v is None for v, _ in found):
+        if not spec["components"] or any(v is None and not c.get("optional")
+                                         for c, (v, _) in zip(spec["components"], found)):
             continue
         parts = []
         for comp, (v, src) in zip(spec["components"], found):
+            if v is None:  # an optional component not reported at this date
+                continue
             dims = ", ".join(f"{a}={m}" for a, m in sorted(src["dims"].items()))
             parts.append({"label": comp["label"], "v": v * comp.get("sign", 1),
                           "tag": src["tag"] + (f" [{dims}]" if dims else ""),

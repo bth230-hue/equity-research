@@ -663,13 +663,107 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(a["peers"]["tickers"], [{"ticker": "BBB", "name": "Beta"}])
             self.assertEqual((a["peers"]["basis"], a["peers"]["name"]), ("gics_sub_industry", "Semiconductors"))
             self.assertEqual(a["gics_industry"], "Semiconductors & Semiconductor Equipment")
-            self.assertIsNotNone(a["note"])
+            self.assertIsNotNone(a["notes"]["annual"]["revenue"])
+            self.assertEqual(set(a["notes"]["annual"]), set(F.METRIC_KEYS))
             self.assertEqual(json.loads((out / "companies" / "CCC.json").read_text())["bank"]["url"], analysis.BANK_MONITOR)
             s = json.loads((out / "summary.json").read_text())
             self.assertEqual((s["companies"], s["complete"]), (3, 2))
             self.assertEqual((s["non_financial"], s["non_financial_complete"]), (2, 2))
             for f in (out / "companies").iterdir():
                 json.loads(f.read_text(), parse_constant=lambda c: self.fail(f"non-finite value in {f.name}"))
+
+
+class AccuracyPass(unittest.TestCase):
+    """Debt: no current-only or zero total when long-term debt is tagged, implied-rate check;
+    notes for every metric and view; ranks; EBITDA and ROIC definitions."""
+
+    def debt(self, interest=None, sic="", **tags):
+        b = Builder().annual("Revenues", [1e9] * 5)
+        if interest is not None:
+            b.annual("InterestExpense", [interest] * 5)
+        for tag, v in tags.items():
+            b.instant(tag, v if isinstance(v, list) else [v] * 5)
+        return latest_metrics(b.json(), sic)["total_debt"]
+
+    def test_zero_short_term_never_stands_for_total_debt(self):
+        d = self.debt(ShortTermBorrowings=0, UnsecuredLongTermDebt=3.4223e9)   # CME
+        self.assertEqual(d["v"], 3.4223e9)
+        self.assertIn("UnsecuredLongTermDebt", d["src"])
+        d = self.debt(LongTermDebtCurrent=5e8, ConvertibleNotesPayable=2e9)
+        self.assertEqual(d["v"], 2e9)
+
+    def test_current_only_quarter_rejected_when_year_end_has_long_term_debt(self):
+        b = standard()
+        b.add("ShortTermBorrowings", [fact(6e9, "2025-09-30", form="10-Q")])
+        b.add("RevenueFromContractWithCustomerExcludingAssessedTax", [fact(3e10, f"2025-{m}", f"2025-{s}", "10-Q") for s, m in
+                                  (("01-01", "03-31"), ("04-01", "06-30"), ("07-01", "09-30"))])
+        b.add("InterestExpense", [fact(5e8, f"2025-{m}", f"2025-{s}", "10-Q") for s, m in
+                                  (("01-01", "03-31"), ("04-01", "06-30"), ("07-01", "09-30"))])
+        q = {r["end"]: r["metrics"]["total_debt"] for r in F.extract(b.json())["quarterly"]}
+        self.assertIsNone(q["2025-09-30"]["v"])
+        self.assertIn("long-term debt is tagged at", q["2025-09-30"]["why"])
+        self.assertEqual(q["2025-09-30"]["rejected"], 6e9)
+
+    def test_implied_rate_tries_wider_combinations_then_flags(self):
+        # LongTermDebt alone implies 20%; adding the current portion tagged beside it passes.
+        d = self.debt(interest=1e9, LongTermDebt=5e9, LongTermDebtCurrent=4e9)
+        self.assertEqual(d["v"], 9e9)
+        self.assertIn("chosen over us-gaap:LongTermDebt", d["src"])
+        self.assertEqual(d["replaced"]["v"], 5e9)
+        # nothing passes: kept, with a flag
+        d = self.debt(interest=1e9, LongTermDebt=5e9)
+        self.assertEqual(d["v"], 5e9)
+        self.assertIn("above 12%", d["flag"])
+        # at or below 12% stands; lenders are exempt
+        self.assertNotIn("flag", self.debt(interest=6e8, LongTermDebt=5e9))
+        self.assertNotIn("flag", self.debt(interest=1e9, sic="6211", LongTermDebt=5e9))
+
+    def test_debt_repaid_during_the_year_is_not_flagged(self):
+        d = self.debt(interest=1e9, LongTermDebt=[9e9, 9e9, 9e9, 9e9, 1e9])
+        self.assertEqual(d["v"], 1e9)
+        self.assertNotIn("flag", d)
+
+    def test_optional_override_component(self):
+        spec = {"components": [{"label": "A", "tag": "us-gaap:ShortTermBorrowings"},
+                               {"label": "B", "tag": "us-gaap:DueToAffiliateNoncurrent", "optional": True}]}
+        values = {"ShortTermBorrowings|": {"2025-12-31": 5.0, "2024-12-31": 4.0},
+                  "DueToAffiliateNoncurrent|": {"2024-12-31": 1.5}}
+        out = overrides.debt_by_end(spec, values)
+        self.assertEqual(out["2025-12-31"]["total"], 5.0)
+        self.assertEqual(out["2024-12-31"]["total"], 5.5)
+
+    def test_ebitda_and_roic_sources_name_their_definitions(self):
+        m = latest_metrics(standard().json())
+        self.assertIn("operating income + reported D&A (not company-adjusted)", m["ebitda"]["src"])
+        self.assertIn("operating income + reported D&A (not company-adjusted)", m["net_debt_to_ebitda"]["src"])
+        self.assertIn("21% US statutory rate", m["roic"]["src"])
+        self.assertNotIn("label", m["roic"])
+        b = standard()
+        b.tags.pop("IncomeTaxExpenseBenefit")
+        m = latest_metrics(b.json())
+        self.assertEqual(m["roic"]["label"], "21% tax")
+
+    def test_no_rank_when_no_peer_reports(self):
+        c = {"ticker": "T", "name": "T", "sic": "3571", **F.extract(standard().json(), "3571")}
+        p = {"ticker": "P", "name": "P", "sic": "3571", "annual": [], "quarterly": []}
+        rows = {r["metric"]: r for r in analysis.peer_table(c, ["P"], {"T": c, "P": p})}
+        self.assertIsNone(rows["revenue"]["rank"])
+        self.assertIsNone(rows["revenue"]["of"])
+
+    def test_notes_follow_every_metric_without_repeating_numbers(self):
+        c = {"ticker": "T", "name": "T", "sic": "3571", **F.extract(standard().json(), "3571")}
+        peer = {"ticker": "P", "name": "P", "sic": "3571", **F.extract(standard(oi=(10, 10, 10, 10, 10)).json(), "3571")}
+        rows = analysis.peer_table(c, ["P"], {"T": c, "P": peer})
+        notes = analysis.all_notes(c, rows, {"basis": "sic4", "name": "SIC 3571"})
+        self.assertEqual(set(notes["annual"]), set(F.METRIC_KEYS))
+        for key, n in notes["annual"].items():
+            self.assertEqual(set(n), {"changed", "explains", "matters", "question"})
+            self.assertEqual(n["question"].count("?"), 1)
+            nums = NUM.findall(" ".join(n.values()))
+            self.assertEqual(len(nums), len(set(nums)), (key, nums))
+        self.assertTrue(notes["annual"]["fcf"]["changed"].startswith("Free cash flow"))
+        self.assertTrue(notes["annual"]["gross_margin"]["changed"].startswith("Gross margin"))
+        self.assertIn("not company-adjusted", notes["annual"]["net_debt_to_ebitda"]["changed"])
 
 
 if __name__ == "__main__":

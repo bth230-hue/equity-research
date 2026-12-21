@@ -260,7 +260,7 @@ def finish(companies):
             "tickers": [{"ticker": t, "name": by_ticker[t]["name"]} for t in g["tickers"]],
             "rows": rows,
         }
-        c["note"] = analysis.research_note(c, rows, g)
+        c["notes"] = analysis.all_notes(c, rows, g)
     outliers = []
     for c in companies:
         c["quarter_outliers"] = analysis.quarter_outliers(c)
@@ -301,7 +301,8 @@ def write(companies, summary, out=OUT):
     (tmp / "index.json").write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
     screen = [analysis.screen_row(c) for c in sorted(companies, key=lambda c: c["ticker"])]
     (tmp / "screen.json").write_text(json.dumps(screen, separators=(",", ":")), encoding="utf-8")
-    meta = {"metric_list": [{"key": k, "label": l, "kind": kind} for k, l, kind in F.METRICS]}
+    meta = {"metric_list": [{"key": k, "label": l, "kind": kind, **({"hint": F.METRIC_HINTS[k]} if k in F.METRIC_HINTS else {})}
+                            for k, l, kind in F.METRICS]}
     (tmp / "summary.json").write_text(json.dumps({**summary, **meta}, indent=1), encoding="utf-8")
     if out.exists():
         shutil.rmtree(out)

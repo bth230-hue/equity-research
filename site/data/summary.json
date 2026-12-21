@@ -1,7 +1,15 @@
 {
  "companies": 503,
- "complete_for_industry": 358,
- "complete_for_industry_share": 0.7117296222664016,
+ "tickers": 503,
+ "issuers": 500,
+ "share_class_issuers": [
+  "Alphabet Inc.",
+  "Fox Corporation",
+  "News Corp"
+ ],
+ "flagged_checks": 13,
+ "complete_for_industry": 359,
+ "complete_for_industry_share": 0.7137176938369781,
  "by_sector": {
   "Communication Services": {
    "companies": 22,
@@ -30,8 +38,8 @@
   },
   "Health Care": {
    "companies": 59,
-   "complete": 44,
-   "share": 0.7457627118644068
+   "complete": 45,
+   "share": 0.7627118644067796
   },
   "Industrials": {
    "companies": 83,
@@ -59,13 +67,13 @@
    "share": 0.7666666666666667
   }
  },
- "complete": 246,
- "complete_share": 0.48906560636182905,
+ "complete": 247,
+ "complete_share": 0.49105367793240556,
  "non_financial": 406,
- "non_financial_complete": 246,
- "non_financial_complete_share": 0.6059113300492611,
+ "non_financial_complete": 247,
+ "non_financial_complete_share": 0.6083743842364532,
  "with_annual_data": 501,
- "failed_checks": 32,
+ "failed_checks": 31,
  "metrics": {
   "revenue": {
    "label": "Revenue",
@@ -125,10 +133,10 @@
   },
   "total_debt": {
    "label": "Total debt",
-   "count": 477,
-   "share": 0.94831013916501,
+   "count": 478,
+   "share": 0.9502982107355865,
    "applies": 501,
-   "share_where_applies": 0.9520958083832335
+   "share_where_applies": 0.9540918163672655
   },
   "cash": {
    "label": "Cash and equivalents",
@@ -146,17 +154,17 @@
   },
   "roic": {
    "label": "ROIC",
-   "count": 421,
-   "share": 0.8369781312127237,
+   "count": 422,
+   "share": 0.8389662027833003,
    "applies": 456,
-   "share_where_applies": 0.9232456140350878
+   "share_where_applies": 0.9254385964912281
   },
   "net_debt_to_ebitda": {
    "label": "Net debt / EBITDA",
-   "count": 412,
-   "share": 0.8190854870775348,
+   "count": 413,
+   "share": 0.8210735586481114,
    "applies": 453,
-   "share_where_applies": 0.9094922737306843
+   "share_where_applies": 0.9116997792494481
   },
   "interest_coverage": {
    "label": "Interest coverage",
@@ -473,7 +481,7 @@
   "V (Class A)"
  ],
  "unmapped_sub_industries": [],
- "built": "2026-12-21T01:18:36Z",
+ "built": "2026-12-21T02:00:07Z",
  "errors": [],
  "kept_previous": [],
  "metric_list": [
@@ -540,7 +548,8 @@
   {
    "key": "net_debt_to_ebitda",
    "label": "Net debt / EBITDA",
-   "kind": "x"
+   "kind": "x",
+   "hint": "EBITDA = operating income + reported D&A (not company-adjusted)"
   },
   {
    "key": "interest_coverage",

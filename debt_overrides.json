@@ -1,5 +1,5 @@
 {
-  "_note": "Company-specific debt tags for companies whose debt SEC companyfacts misses (it keeps only facts without dimensions). Each component is a tag, with the dimensions that select it, read from the 10-K and 10-Q XBRL instance; components are added up. finance_arm: true marks a captive finance business's debt, which counts in total debt but not in net debt, net debt / EBITDA or ROIC. alternatives: other tag/dimension sets tried in order when the main one has no value for a period (renamed segments, an extra axis in older filings); forms limits a source to values read from those forms. Tags are matched by local name, so company tags (paccar:, wrb:) work. See overrides.py.",
+  "_note": "Company-specific debt tags for companies whose debt SEC companyfacts misses (it keeps only facts without dimensions). Each component is a tag, with the dimensions that select it, read from the 10-K and 10-Q XBRL instance; components are added up. finance_arm: true marks a captive finance business's debt, which counts in total debt but not in net debt, net debt / EBITDA or ROIC. optional: true counts a component only where it is reported. alternatives: other tag/dimension sets tried in order when the main one has no value for a period (renamed segments, an extra axis in older filings); forms limits a source to values read from those forms. Tags are matched by local name, so company tags (paccar:, wrb:) work. See overrides.py.",
   "F": {
     "note": "Ford reports Company excluding Ford Credit and Ford Credit debt separately on the balance sheet.",
     "components": [
@@ -7,6 +7,40 @@
       {"label": "Company excluding Ford Credit: long-term debt", "tag": "us-gaap:LongTermDebtAndCapitalLeaseObligations", "dims": {"StatementBusinessSegmentsAxis": "CompanyExcludingFordCreditMember"}, "alternatives": [{"dims": {"StatementBusinessSegmentsAxis": "CompanyExcludingFordCreditMember", "ConsolidationItemsAxis": "OperatingSegmentsMember"}}]},
       {"label": "Ford Credit: debt payable within one year", "tag": "us-gaap:DebtCurrent", "dims": {"StatementBusinessSegmentsAxis": "FordCreditMember"}, "alternatives": [{"dims": {"StatementBusinessSegmentsAxis": "FordCreditMember", "ConsolidationItemsAxis": "OperatingSegmentsMember"}}], "finance_arm": true},
       {"label": "Ford Credit: long-term debt", "tag": "us-gaap:LongTermDebtAndCapitalLeaseObligations", "dims": {"StatementBusinessSegmentsAxis": "FordCreditMember"}, "alternatives": [{"dims": {"StatementBusinessSegmentsAxis": "FordCreditMember", "ConsolidationItemsAxis": "OperatingSegmentsMember"}}], "finance_arm": true}
+    ]
+  },
+  "DE": {
+    "note": "Deere tags long-term borrowings only under its own tag, so SEC companyfacts has just short-term borrowings (DebtCurrent, which includes current maturities of long-term debt). The filing does not split debt between equipment operations and John Deere Financial, so none of it is marked as finance-arm debt.",
+    "components": [
+      {"label": "Short-term borrowings (incl. current maturities of long-term debt)", "tag": "us-gaap:DebtCurrent"},
+      {"label": "Long-term borrowings (incl. finance leases)", "tag": "de:LongTermDebtAndFinanceLeasesNoncurrent", "alternatives": [{"tag": "us-gaap:LongTermDebtNoncurrent"}]}
+    ]
+  },
+  "TMUS": {
+    "note": "T-Mobile tags long-term debt in its 10-Qs only with a related-party axis, so companyfacts has just short-term debt at quarter-ends. Its short-term debt line (ShortTermBorrowings) holds the current portion of long-term debt, which us-gaap:LongTermDebt already includes, so the total is short-term debt plus long-term debt excluding the current portion, plus debt to affiliates (Deutsche Telekom) where reported.",
+    "components": [
+      {"label": "Short-term debt", "tag": "us-gaap:ShortTermBorrowings"},
+      {"label": "Long-term debt", "tag": "us-gaap:LongTermDebtNoncurrent", "dims": {"RelatedPartyTransactionsByRelatedPartyAxis": "NonrelatedPartyMember"}, "alternatives": [{"dims": {}}]},
+      {"label": "Short-term debt to affiliates (Deutsche Telekom)", "tag": "us-gaap:DueToAffiliateCurrent", "optional": true},
+      {"label": "Long-term debt to affiliates (Deutsche Telekom)", "tag": "us-gaap:DueToAffiliateNoncurrent", "optional": true, "alternatives": [{"tag": "us-gaap:LongTermDebtNoncurrent", "dims": {"RelatedPartyTransactionsByRelatedPartyAxis": "RelatedPartyMember"}}]}
+    ]
+  },
+  "BAX": {
+    "note": "Baxter tags long-term debt excluding current maturities under its own tag in 10-Qs (us-gaap:LongTermDebtAndCapitalLeaseObligations in 10-Ks).",
+    "components": [
+      {"label": "Short-term debt", "tag": "us-gaap:ShortTermBorrowings"},
+      {"label": "Current maturities of long-term debt and lease obligations", "tag": "us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent"},
+      {"label": "Long-term debt and lease obligations", "tag": "bax:LongTermDebtAndLeaseObligationExcludingCurrentMaturities", "alternatives": [{"tag": "us-gaap:LongTermDebtAndCapitalLeaseObligations"}]}
+    ]
+  },
+  "APD": {
+    "note": "Air Products tags long-term debt in its 10-Qs only with a related-party axis, so companyfacts has just short-term borrowings and current maturities at quarter-ends.",
+    "components": [
+      {"label": "Short-term borrowings", "tag": "us-gaap:ShortTermBorrowings"},
+      {"label": "Current portion of long-term debt", "tag": "us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent"},
+      {"label": "Current portion of long-term debt, related party", "tag": "us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent", "dims": {"RelatedPartyTransactionsByRelatedPartyAxis": "RelatedPartyMember"}},
+      {"label": "Long-term debt", "tag": "us-gaap:LongTermDebtAndCapitalLeaseObligations", "dims": {"RelatedPartyTransactionsByRelatedPartyAxis": "NonrelatedPartyMember"}},
+      {"label": "Long-term debt, related party", "tag": "us-gaap:LongTermDebtAndCapitalLeaseObligations", "dims": {"RelatedPartyTransactionsByRelatedPartyAxis": "RelatedPartyMember"}}
     ]
   },
   "PCAR": {
