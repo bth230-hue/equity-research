@@ -187,7 +187,7 @@ table.heat td.here{outline:2px solid var(--ink);outline-offset:-3px;font-weight:
  <div class="search"><input id="cmpq" type="search" role="combobox" aria-expanded="true" aria-controls="cmplist" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Ticker or company name"></div>
  <div id="cmplist" role="listbox" aria-label="Companies" class="picks"></div></dialog>
 <aside id="srcpanel" hidden role="dialog" aria-labelledby="srcTitle"><button class="x" aria-label="Close source">×</button><div id="srcBody"></div></aside>
-<script src="scenario.js"></script>
+<script src="scenario.js?v=__BUILD__"></script>
 <script>
 "use strict";
 const state = {index: null, summary: null, metrics: [], cache: {}, freq: "annual", metric: "revenue", rivals: {}, history: "all"};
@@ -226,7 +226,13 @@ const shortLabel = (row, freq) => freq === "annual" ? "FY" + row.end.slice(2,4) 
 const FREQ_WORD = {annual: "fiscal year", quarterly: "quarter", ttm: "twelve months"};
 const FREQ_BUTTONS = `<div class="toggle" role="group" aria-label="Period"><button data-f="annual" title="Fiscal years, from 10-Ks">Annual</button><button data-f="quarterly" title="Single quarters, from 10-Qs (fourth quarters derived from the 10-K)">Quarterly</button><button data-f="ttm" title="Trailing twelve months: the four quarters to each quarter-end. Flow metrics are summed; balances are at the quarter-end.">TTM</button></div>`;
 
-async function getJSON(url){ const r = await fetch(url); if(!r.ok) throw new Error(r.status + " " + url); return r.json(); }
+// The deploy workflow replaces __BUILD__ with the commit it publishes, so every deploy fetches its own
+// data files and a browser never pairs new code with cached JSON (or the reverse).
+const BUILD = "__BUILD__";
+async function getJSON(url){
+  const r = await fetch(url + (url.includes("?") ? "&" : "?") + "v=" + encodeURIComponent(BUILD));
+  if(!r.ok) throw new Error(r.status + " " + url); return r.json();
+}
 
 function builtText(iso){
   const d = new Date(iso || "");
@@ -781,13 +787,18 @@ function drawValuation(c){
   const flowBasis = flowRow === t ? "ttm" : "annual";
   const sharesRow = [qr, t, a].find(r => get(r, "diluted_shares") !== null);
   const ndRow = [t, a].find(r => get(r, "net_debt") !== null);
-  const f = {shares: get(sharesRow, "diluted_shares"), net_debt: c.bank ? null : get(ndRow, "net_debt"), ebitda: c.bank ? null : get(flowRow, "ebitda"),
+  // Fallback when companyfacts has no diluted count: the count read from the latest filing's XBRL.
+  const sc = !sharesRow && c.share_count && c.share_count.v ? c.share_count : null;
+  const sharesText = sharesRow
+    ? `weighted-average diluted shares for ${periodLabel(sharesRow, sharesRow === qr ? "quarterly" : sharesRow === t ? "ttm" : "annual")} (${sharesRow.metrics.diluted_shares.src || ""}); this is the period's average count, not the count outstanding on a date, so recent buybacks or issuance can move it`
+    : sc ? (sc.kind === "cover" ? `shares outstanding on the ${sc.form} cover at ${sc.date} (dei:EntityCommonStockSharesOutstanding)` : `${sc.kind} shares for the period ending ${sc.end}, read from the ${sc.form} XBRL (${sc.tag})`) + (sc.note ? `. ${sc.note}` : "") : "";
+  const f = {shares: sharesRow ? get(sharesRow, "diluted_shares") : sc ? sc.v : null, net_debt: c.bank ? null : get(ndRow, "net_debt"), ebitda: c.bank ? null : get(flowRow, "ebitda"),
     revenue: get(flowRow, "revenue"), net_income: get(flowRow, "net_income"), fcf: c.bank ? null : get(flowRow, "fcf"), eps_fy: get(a, "eps_diluted")};
   const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
   const vs = {px: num(q.get("px")), tev: num(q.get("tev")), tpe: num(q.get("tpe"))};
-  const multi = (c.share_classes || []).length || /^(BRK)/.test(c.ticker);
+  const multi = ((c.share_classes || []).length || /^(BRK)/.test(c.ticker)) && !(sc && sc.note);
   const head = `<div class="banner illus">A calculator, not a valuation opinion: it applies the share price and multiples you enter to SEC figures. Not investment advice.</div>`;
-  if (!f.shares) { el.innerHTML = head + `<section class="panel"><p class="empty">No diluted share count is tagged for ${esc(c.name)}, so market capitalization cannot be computed.</p></section>`; return; }
+  if (!f.shares) { el.innerHTML = head + `<section class="panel"><p class="empty">No usable share count was found for ${esc(c.name)}${c.share_count && c.share_count.why ? ` (${esc(c.share_count.why)})` : ""}, so market capitalization cannot be computed.</p></section>`; return; }
   el.innerHTML = head + `<section class="panel"><h2>Inputs</h2>
     <div class="filters" style="display:flex;flex-wrap:wrap;gap:16px">
       <label>Share price ($)<input type="number" id="vPx" min="0" step="any" placeholder="enter price" value="${vs.px ?? ""}"></label>
@@ -798,7 +809,7 @@ function drawValuation(c){
   </section>
   <section class="panel"><h2>Results</h2><div class="scroller" id="vOut"></div></section>
   <details class="panel method"><summary><b>Methodology</b></summary>
-    <p class="dim">Market capitalization = price x weighted-average diluted shares for ${esc(periodLabel(sharesRow, sharesRow === qr ? "quarterly" : sharesRow === t ? "ttm" : "annual"))} (${esc(sharesRow.metrics.diluted_shares.src || "")}); this is the period's average count, not the count outstanding on a date, so recent buybacks or issuance can move it.${multi ? " This company has more than one share class; the count may combine classes or be stated in another class's units, so check it against the 10-Q cover page before relying on market capitalization." : ""}
+    <p class="dim">Market capitalization = price x ${esc(sharesText)}.${multi ? " This company has more than one share class; the count may combine classes or be stated in another class's units, so check it against the 10-Q cover page before relying on market capitalization." : ""}
     Enterprise value = market capitalization + net debt as shown on the Overview (total debt less cash${c.bank ? "" : ", excluding any finance-arm debt"}; leases, preferred stock and minority interests are not added). Multiples use ${flowBasis === "ttm" ? esc(periodLabel(flowRow, "ttm")) + " figures" : "the latest fiscal year, " + esc(periodLabel(flowRow, "annual")) + ", because trailing-twelve-month EBITDA or net income is incomplete"}: EBITDA is operating income + reported D&amp;A (not company-adjusted); P/E is market capitalization / net income, since diluted EPS is not derived for trailing twelve months; P/E on fiscal-year diluted EPS is shown alongside. Implied price at a target EV / EBITDA = (target x EBITDA - net debt) / diluted shares; at a target P/E = target x net income / diluted shares.${c.bank ? " EV / EBITDA does not describe banks and is not shown." : ""}</p>
   </details>`;
   const out = () => {
@@ -810,9 +821,9 @@ function drawValuation(c){
     const usd = v => v === null ? '<td class="nr">—</td>' : `<td>${esc(money(v))}</td>`;
     const pr = (v, d) => v === null ? '<td class="nr">—</td>' : `<td>$${esc(v.toFixed(2))} <small class="dim">(${d >= 0 ? "+" : ""}${esc((d * 100).toFixed(1))}% vs price)</small></td>`;
     const rows = [
-      ["Diluted shares", `<td>${esc((f.shares / 1e6).toLocaleString("en-US", {maximumFractionDigits: 1}))}M</td>`],
+      [sc ? `Shares <small class="dim">${esc(sc.kind === "cover" ? "cover count, " + sc.date : sc.kind + ", from filing XBRL")}</small>` : "Diluted shares", `<td>${esc((f.shares / 1e6).toLocaleString("en-US", {maximumFractionDigits: 1}))}M</td>`],
       ["Market capitalization", usd(v.market_cap)],
-      ...(c.bank ? [] : [[`Net debt <small class="dim">${ndRow ? esc(mon(ndRow.end)) : "not reported"}${ndRow && ndRow !== t ? ", latest fiscal year: the latest quarter has no net debt" : ""}</small>`, usd(f.net_debt)], ["Enterprise value", usd(v.ev)],
+      ...(c.bank ? [] : [[`Net debt <small class="dim">${ndRow ? esc(mon(ndRow.end)) : "not reported"}${ndRow && ndRow !== t ? ", latest fiscal year: the latest quarter has no net debt" : ""}${c.finance_arm_included ? `, consolidated incl. ${esc(c.finance_arm_included)} debt` : armNote(c) ? ", excluding finance-arm debt" : ""}</small>`, usd(f.net_debt)], ["Enterprise value", usd(v.ev)],
         [`EV / EBITDA <small class="dim">${esc(pl)}, EBITDA ${f.ebitda === null ? "not reported" : esc(money(f.ebitda))}</small>`, px ? x(v.ev_ebitda) : '<td class="nr">—</td>'],
         [`EV / revenue <small class="dim">${esc(pl)}</small>`, px ? x(v.ev_revenue) : '<td class="nr">—</td>']]),
       [`P/E <small class="dim">market cap / ${esc(pl)} net income ${f.net_income === null ? "(not reported)" : esc(money(f.net_income))}</small>`, px ? x(v.pe) : '<td class="nr">—</td>'],
@@ -827,6 +838,13 @@ function drawValuation(c){
   out();
 }
 
+// How net debt treats a captive finance arm, for the credit section, the scenario and valuation.
+function armNote(c){
+  if (c.finance_arm_included) return `Net debt is consolidated: it includes ${c.finance_arm_included} debt, because the filings do not tag that debt separately.`;
+  const parts = ((c.annual || []).slice(-1)[0] || {metrics: {}}).metrics.total_debt;
+  const arm = parts && (parts.parts || []).filter(p => p.finance_arm);
+  return arm && arm.length ? `Net debt excludes the finance arm's debt (${[...new Set(arm.map(p => p.label.split(":")[0]))].join(", ")}): total debt less that debt, less cash. Interest expense and EBITDA stay consolidated.` : "";
+}
 const SCEN_NEEDS = {revenue: "revenue", operating_income: "operating income", net_debt: "net debt", "any figures": "any figures"};
 const needText = ks => ks.map(k => SCEN_NEEDS[k] || labelOf(k).toLowerCase()).join(", ");
 function drawScenario(c){
@@ -836,11 +854,11 @@ function drawScenario(c){
   const head = `<div class="banner illus">Illustrative, not a forecast. The figures below follow mechanically from the inputs you set; they are not estimates of what ${esc(c.name)} will report. The Valuation tab takes a share price you enter; this tab values nothing.</div>`;
   if (c.bank) { el.innerHTML = head + `<section class="panel"><p class="empty">The scenario projects operating margin, EBITDA and debt service, which do not describe banks. It is not available for ${esc(c.name)}.</p></section>`; return; }
   let basis = sc.basis === "ttm" && (c.ttm || []).length ? "ttm" : "annual";
-  let st = S.start(c, basis);
+  let st = basis === "ttm" ? S.startWithLatestBalance(c, "ttm") : S.start(c, basis);
   const base = S.baseInputs(c);
   // Incomplete TTM figures: start from the latest fiscal year instead, and say so.
-  let fallback = "";
-  const ttmGaps = (() => { const t = S.start(c, "ttm"); return !t ? ["any figures"] : t.missing; })();
+  let fallback = st && st.balance_end ? `TTM ${mon(st.end)} has no net debt, so the scenario uses TTM flows with net debt as last reported, at ${mon(st.balance_end)}.` : "";
+  const ttmGaps = (() => { const t = S.startWithLatestBalance(c, "ttm"); return !t ? ["any figures"] : t.missing; })();
   if (basis === "ttm" && st && st.missing.length) {
     const a = S.start(c, "annual");
     if (a && !a.missing.length) {
@@ -878,6 +896,7 @@ function drawScenario(c){
     ${fallback ? `<p class="banner" style="margin:0 0 10px">${esc(fallback)}</p>` : ""}
     <div id="scKey"></div>
     <p class="dim" id="scRest" style="margin-top:8px"></p>
+    ${armNote(c) ? `<p class="dim" style="margin-top:8px">${esc(armNote(c))}</p>` : ""}
     <p class="dim" style="margin-top:8px"><b class="warn">⚑ Levels lenders watch</b>: net debt above 4x EBITDA, or operating income under 3x interest. General screening levels, not ratings or covenants; see the methodology below.</p>
   </section>
   <section class="panel"><div class="tblbar"><h2>Scenarios compared <small class="dim" style="font-weight:400;font-size:13px">illustrative</small></h2>
@@ -1259,7 +1278,7 @@ function drawCredit(c){
   };
   if (!latest) { el.innerHTML = '<h2>Credit</h2><p class="empty">Not reported.</p>'; return; }
   const when = periodLabel(latest, freq), basis = freq === "quarterly" ? "trailing four quarters to " + mon(latest.end) : freq === "ttm" ? "twelve months to " + mon(latest.end) : when;
-  let h = `<h2>Credit <small class="dim" style="font-weight:400;font-size:13px">${esc(when)}, as in the ${freq === "ttm" ? "TTM" : freq} view</small></h2><div class="kpis">
+  let h = `<h2>Credit <small class="dim" style="font-weight:400;font-size:13px">${esc(when)}, as in the ${freq === "ttm" ? "TTM" : freq} view</small></h2>${armNote(c) ? `<p class="dim" style="margin:-4px 0 10px">${esc(armNote(c))}</p>` : ""}<div class="kpis">
     ${kpi("Total debt", latest.metrics.total_debt, "usd", when)}
     ${kpi("Cash", latest.metrics.cash, "usd", when)}
     ${kpi("Net debt", latest.metrics.net_debt, "usd", when)}

@@ -169,6 +169,16 @@ test("valuation: market cap, EV, multiples and implied prices", () => {
   assert.strictEqual(S.valuation(f, null, {}).market_cap, null, "no price, no market cap");
 });
 
+test("TTM flows with the latest reported net debt when only TTM net debt is missing", () => {
+  const c = {...company, ttm: [row("2026-06-30", {revenue: 1290, operating_income: 280, cash: 110, net_debt: 590}),
+                               row("2026-09-30", {revenue: 1300, operating_income: 290, cash: 120, d_and_a: 65})]};
+  const s = S.startWithLatestBalance(c, "ttm");
+  assert.deepStrictEqual(s.missing, []); assert.strictEqual(s.revenue, 1300, "TTM flows");
+  assert.strictEqual(s.net_debt, 590); assert.strictEqual(s.cash, 110); assert.strictEqual(s.debt, 700); assert.strictEqual(s.balance_end, "2026-06-30");
+  const noRev = {...c, ttm: [row("2026-09-30", {operating_income: 290, cash: 120})]};
+  assert.ok(S.startWithLatestBalance(noRev, "ttm").missing.includes("revenue"), "missing revenue still falls back to the fiscal year");
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok   " + name); }

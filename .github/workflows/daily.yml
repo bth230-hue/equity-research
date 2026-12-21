@@ -46,6 +46,9 @@ jobs:
             git push origin HEAD:refs/heads/main
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Stamp the build version on data fetches
+        if: steps.save.outputs.changed == 'true'
+        run: sed -i "s/__BUILD__/$(git rev-parse --short HEAD)-$(date -u +%Y%m%d%H%M%S)/g" site/index.html
       - uses: actions/upload-pages-artifact@v5
         if: steps.save.outputs.changed == 'true'
         with:

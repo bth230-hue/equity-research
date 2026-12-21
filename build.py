@@ -33,12 +33,14 @@ import classeps
 import filingfacts
 import facts as F
 import overrides
+import shares
 
 ROOT = Path(__file__).resolve().parent
 UNIVERSE = ROOT / "universe.csv"
 FORMER = ROOT / "former_ciks.json"
 CLASS_EPS_CACHE = ROOT / "data" / "class_eps.json"
 FILING_FACTS_CACHE = ROOT / "data" / "filing_facts.json"
+SHARE_COUNT_CACHE = ROOT / "data" / "share_counts.json"
 OVERRIDE_CACHE = ROOT / "data" / "override_facts.json"
 DEBT_OVERRIDES = overrides.load()
 GICS = json.loads((ROOT / "gics.json").read_text(encoding="utf-8"))
@@ -213,6 +215,12 @@ def merge_submissions(old, new, old_cik):
     return new
 
 
+def needs_share_count(rec):
+    """True when the latest quarter, TTM and fiscal year all lack a diluted share count."""
+    last = lambda rows: (rows or [{}])[-1].get("metrics", {}).get("diluted_shares", {}).get("v")
+    return not any(last(rec.get(k)) for k in ("quarterly", "ttm", "annual"))
+
+
 def needs_class_eps(rec):
     rows = rec.get("annual") or []
     return bool(rows) and rows[-1]["metrics"]["eps_diluted"].get("v") is None
@@ -372,6 +380,8 @@ def main(argv=None):
     class_cache = classeps.load_cache(CLASS_EPS_CACHE)
     override_cache = overrides.load_cache(OVERRIDE_CACHE)
     filing_cache = classeps.load_cache(FILING_FACTS_CACHE)
+    share_cache = shares.load_cache(SHARE_COUNT_CACHE)
+    share_counts = []
     class_eps_used, kept, rebuilt, from_filings = [], [], [], {}
     previous_built = previous_summary(Path(args.out)).get("built")
     for i, entry in enumerate(universe, 1):
@@ -411,6 +421,9 @@ def main(argv=None):
             rec = company_record(entry, cf, sub, debt_override)
             if spec:
                 rec["debt_override_note"] = spec["note"]
+                if spec.get("finance_arm_included"):
+                    # The filings do not split the finance arm's debt out: net debt is consolidated.
+                    rec["finance_arm_included"] = spec["finance_arm_included"]
             if supplied:
                 filingfacts.label(rec, supplied, entry["cik"])
                 from_filings[entry["ticker"]] = sorted(supplied)
@@ -419,6 +432,10 @@ def main(argv=None):
                 used = classeps.fill(rec, parsed)
                 if used:
                     class_eps_used.append(f"{entry['ticker']} ({used})")
+            if not args.offline and sub and needs_share_count(rec):
+                filing, found = shares.collect(entry["cik"], sub, get, share_cache)
+                rec["share_count"] = shares.resolve(entry["ticker"], filing, found)
+                share_counts.append(f"{entry['ticker']}: " + (f"{rec['share_count']['v']:,.0f} ({rec['share_count']['kind']}, {rec['share_count']['tag']})" if rec["share_count"]["v"] else rec["share_count"]["why"]))
             companies.append(rec)
         except Exception as e:  # keep going; report at the end
             errors.append(f"{entry['ticker']}: {e}")
@@ -442,6 +459,9 @@ def main(argv=None):
         classeps.save_cache(class_cache, CLASS_EPS_CACHE)
         overrides.save_cache(override_cache, OVERRIDE_CACHE)
         classeps.save_cache(filing_cache, FILING_FACTS_CACHE)
+        shares.save_cache(share_cache, SHARE_COUNT_CACHE)
+        if share_counts:
+            print(f"Share counts from filing XBRL ({len(share_counts)}):\n  " + "\n  ".join(share_counts))
     summary = finish(companies)
     summary["class_eps"] = class_eps_used
     summary["unmapped_sub_industries"] = unmapped

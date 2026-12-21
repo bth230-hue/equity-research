@@ -1,0 +1,10 @@
+{
+  "BRK.B": {"class": "EquivalentClassBMember", "basic": true, "note": "Class B equivalents: Class A shares count as 1,500 Class B each, the fixed conversion ratio. Berkshire tags only basic counts and reports no dilutive securities."},
+  "V": {"class": "CommonClassAMember", "note": "Class A diluted count on Visa's as-converted basis, which assumes conversion of the class B and C shares and the participating preferred stock."},
+  "HSY": {"class": "CommonStockMember", "note": "Common stock diluted count, which assumes conversion of the Class B shares (one for one)."},
+  "ERIE": {"class": "CommonClassAMember", "note": "Class A diluted count, which assumes conversion of the Class B shares (2,400 Class A each)."},
+  "STZ": {"class": "CommonClassAMember", "note": "Class A diluted count; the remaining convertible common shares are negligible."},
+  "KKR": {"class": "CommonStockMember", "note": "Common stock, KKR's only class, tagged by class."},
+  "BKR": {"class": "CommonClassAMember", "note": "Class A common stock, Baker Hughes's only class outstanding, tagged by class."},
+  "ARES": {"cover": ["CommonClassAMember", "NonvotingCommonStockMember"], "note": "Class A and non-voting common stock, which share economics equally, on the 10-Q cover. Class B and C stock carry votes only, the Series B mandatory convertible preferred is not common stock, and Ares Operating Group units exchangeable into Class A are not counted."}
+}

@@ -63,6 +63,8 @@ jobs:
             git pull --rebase origin main
             git push origin HEAD:refs/heads/main
           fi
+      - name: Stamp the build version on data fetches
+        run: sed -i "s/__BUILD__/$(git rev-parse --short HEAD)-$(date -u +%Y%m%d%H%M%S)/g" site/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

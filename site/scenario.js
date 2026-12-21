@@ -57,6 +57,23 @@
     return s;
   }
 
+  // TTM flows with the latest reported net debt, when TTM lacks only net debt: the balance
+  // sheet at an earlier date (`balance_end`, at most 400 days before), from the latest TTM or
+  // fiscal-year row that has it.
+  function startWithLatestBalance(company, basis) {
+    const s = start(company, basis);
+    if (!s || s.missing.length !== 1 || s.missing[0] !== "net_debt") return s;
+    const rows = [...(company.ttm || []), ...(company.annual || [])].filter(r => num(val(r, "net_debt")) && num(val(r, "cash")))
+      .sort((a, b) => a.end < b.end ? 1 : -1);
+    const r = rows[0];
+    // Only a balance sheet from the last 400 days; an older one would misstate leverage.
+    if (!r || (Date.parse(s.end) - Date.parse(r.end)) / 864e5 > 400) return s;
+    const cash = val(r, "cash"), nd = val(r, "net_debt");
+    Object.assign(s, {net_debt: nd, cash, debt: nd + cash, balance_end: r.end, missing: []});
+    s.net_debt_to_ebitda = num(s.ebitda) && s.ebitda > 0 ? nd / s.ebitda : null;
+    return s;
+  }
+
   // Base inputs: each the average of the last three fiscal years that report it.
   function baseInputs(company) {
     const rows = (company.annual || []).slice(-4);
@@ -73,8 +90,11 @@
       cx: avg(r => val(r, "capex_to_revenue"), 0, "no capex reported; set to 0%"),
       tx: avg(r => val(r, "tax_rate"), STATUTORY_TAX, "no usable effective rate; 21% US statutory rate"),
     };
-    // Change in debt: average yearly change in total debt over up to three years.
-    const debts = rows.map(r => ({end: r.end, v: val(r, "total_debt")})).filter(d => num(d.v));
+    // Change in debt: average yearly change in debt over up to three years.
+    // Debt as the projection carries it: net debt plus cash, so a finance arm's debt (left out of
+    // net debt) stays out of the borrowing trend and the interest rate too.
+    const debtOf = r => num(val(r, "net_debt")) && num(val(r, "cash")) ? val(r, "net_debt") + val(r, "cash") : val(r, "total_debt");
+    const debts = rows.map(r => ({end: r.end, v: debtOf(r)})).filter(d => num(d.v));
     if (debts.length >= 2) {
       const first = debts[0], last = debts[debts.length - 1];
       const years = Math.max(1, Math.round((Date.parse(last.end) - Date.parse(first.end)) / 3.156e10));
@@ -83,7 +103,7 @@
     // Interest rate: interest expense over average debt for the year.
     const rates = [];
     for (let i = Math.max(1, rows.length - 3); i < rows.length; i++) {
-      const d0 = val(rows[i - 1], "total_debt"), d1 = val(rows[i], "total_debt"), it = val(rows[i], "interest_expense");
+      const d0 = debtOf(rows[i - 1]), d1 = debtOf(rows[i]), it = val(rows[i], "interest_expense");
       if (num(d0) && num(d1) && num(it) && d0 + d1 > 0) rates.push(it / ((d0 + d1) / 2));
     }
     const sane = rates.filter(x => x >= 0 && x <= 0.2);
@@ -230,7 +250,7 @@
     return out;
   }
 
-  const api = {INPUTS, WATCH, STATUTORY_TAX, DEFAULT_RATE, start, baseInputs, presets, project, watch, reverse, grid, impliedRest, affects, valuation, encode, decode};
+  const api = {INPUTS, WATCH, STATUTORY_TAX, DEFAULT_RATE, start, startWithLatestBalance, baseInputs, presets, project, watch, reverse, grid, impliedRest, affects, valuation, encode, decode};
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.Scenario = api;
 })(typeof window !== "undefined" ? window : globalThis);

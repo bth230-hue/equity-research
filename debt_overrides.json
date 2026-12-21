@@ -11,6 +11,7 @@
   },
   "DE": {
     "note": "Deere tags long-term borrowings only under its own tag, so SEC companyfacts has just short-term borrowings (DebtCurrent, which includes current maturities of long-term debt). Short-term securitization borrowings are a separate balance-sheet line (us-gaap:SecuredDebt). The filing does not split debt between equipment operations and John Deere Financial, so none of it is marked as finance-arm debt.",
+    "finance_arm_included": "John Deere Financial",
     "components": [
       {"label": "Short-term borrowings (incl. current maturities of long-term debt)", "tag": "us-gaap:DebtCurrent"},
       {"label": "Short-term securitization borrowings", "tag": "us-gaap:SecuredDebt"},
@@ -70,6 +71,34 @@
     "components": [
       {"label": "Senior notes and other debt", "tag": "wrb:SeniorNotesAndOtherDebt"},
       {"label": "Subordinated debentures", "tag": "us-gaap:JuniorSubordinatedNotes", "forms": ["10-K"], "alternatives": [{"tag": "us-gaap:OtherLiabilities", "forms": ["10-Q"]}]}
+    ]
+  },
+  "CAT": {
+    "note": "Caterpillar's balance sheet splits debt between Machinery, Power & Energy (Machinery, Energy & Transportation before 2025) and Financial Products (Cat Financial), tagged by segment. SEC companyfacts has only long-term debt due after one year and short-term borrowings, which leaves out current maturities of long-term debt; the segment lines include them. Financial Products debt is marked as finance-arm debt.",
+    "components": [
+      {"label": "Machinery, Power & Energy: short-term borrowings", "tag": "us-gaap:ShortTermBorrowings", "dims": {"ProductOrServiceAxis": "MachineryPowerEnergyMember"}, "alternatives": [{"dims": {"ProductOrServiceAxis": "MachineryEnergyTransportationMember"}}], "optional": true},
+      {"label": "Machinery, Power & Energy: long-term debt due within one year", "tag": "us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent", "dims": {"ProductOrServiceAxis": "MachineryPowerEnergyMember"}, "alternatives": [{"dims": {"ProductOrServiceAxis": "MachineryEnergyTransportationMember"}}]},
+      {"label": "Machinery, Power & Energy: long-term debt due after one year", "tag": "us-gaap:LongTermDebtAndCapitalLeaseObligations", "dims": {"ProductOrServiceAxis": "MachineryPowerEnergyMember"}, "alternatives": [{"dims": {"ProductOrServiceAxis": "MachineryEnergyTransportationMember"}}]},
+      {"label": "Financial Products (Cat Financial): short-term borrowings", "tag": "us-gaap:ShortTermBorrowings", "dims": {"ProductOrServiceAxis": "FinancialProductsMember"}, "finance_arm": true},
+      {"label": "Financial Products (Cat Financial): long-term debt due within one year", "tag": "us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent", "dims": {"ProductOrServiceAxis": "FinancialProductsMember"}, "finance_arm": true},
+      {"label": "Financial Products (Cat Financial): long-term debt due after one year", "tag": "us-gaap:LongTermDebtAndCapitalLeaseObligations", "dims": {"ProductOrServiceAxis": "FinancialProductsMember"}, "alternatives": [{"dims": {"ProductOrServiceAxis": "FinancialProductsSegmentMember"}}], "finance_arm": true}
+    ]
+  },
+  "GM": {
+    "note": "GM's balance sheet splits debt between Automotive and GM Financial, tagged by business group. GM Financial debt is marked as finance-arm debt.",
+    "components": [
+      {"label": "Automotive: short-term debt and current portion of long-term debt", "tag": "us-gaap:DebtCurrent", "dims": {"BusinessGroupAxis": "AutomotiveMember"}},
+      {"label": "Automotive: long-term debt", "tag": "us-gaap:LongTermDebtAndCapitalLeaseObligations", "dims": {"BusinessGroupAxis": "AutomotiveMember"}},
+      {"label": "GM Financial: short-term debt and current portion of long-term debt", "tag": "us-gaap:DebtCurrent", "dims": {"BusinessGroupAxis": "GmFinancialMember"}, "finance_arm": true},
+      {"label": "GM Financial: long-term debt", "tag": "us-gaap:LongTermDebtAndCapitalLeaseObligations", "dims": {"BusinessGroupAxis": "GmFinancialMember"}, "finance_arm": true}
+    ]
+  },
+  "IBM": {
+    "note": "IBM tags its short-term debt line (which already includes current maturities of long-term debt) and the current maturities themselves, so adding both double-counts; total debt is short-term debt plus long-term debt. IBM does not tag the split between IBM Financing and the rest of the company, so net debt includes the debt that supports IBM Financing.",
+    "finance_arm_included": "IBM Financing",
+    "components": [
+      {"label": "Short-term debt (incl. current maturities of long-term debt)", "tag": "us-gaap:ShortTermBorrowings"},
+      {"label": "Long-term debt", "tag": "us-gaap:LongTermDebtNoncurrent"}
     ]
   }
 }
