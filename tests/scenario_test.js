@@ -143,6 +143,32 @@ test("implied rest of the fiscal year after reported quarters", () => {
   assert.strictEqual(S.impliedRest(c, S.start(c, "ttm"), 1125), null, "TTM start: nothing to check");
 });
 
+test("which inputs can move an output", () => {
+  const s = S.start(company, "annual");
+  const inp = {g: 0.05, y1: -0.10, m: 0.20, da: 0.05, cx: 0.04, tx: 0.25, dd: 100, r: 0.05};
+  assert.strictEqual(S.affects(s, inp, "g", 1, "net_debt_to_ebitda", 0.05), false, "growth cannot move year 1 under a year 1 override");
+  assert.strictEqual(S.affects(s, inp, "g", 2, "net_debt_to_ebitda", 0.05), true, "but moves year 2");
+  assert.strictEqual(S.affects(s, inp, "tx", 1, "net_debt_to_ebitda", 0.02), false, "tax does not enter leverage");
+  assert.strictEqual(S.affects(s, inp, "cx", 1, "interest_coverage", 0.01), false, "capex does not enter coverage");
+  assert.strictEqual(S.affects(s, inp, "r", 1, "interest_coverage", 0.01), true);
+  assert.strictEqual(S.affects(s, inp, "tx", 1, "fcf", 0.02), true);
+  assert.strictEqual(S.affects(s, {...inp, y1: null}, "y1", 1, "net_debt_to_ebitda", 0.05), true, "y1 unset centres on growth");
+});
+
+test("valuation: market cap, EV, multiples and implied prices", () => {
+  const f = {shares: 100, net_debt: 500, ebitda: 250, revenue: 1000, net_income: 120, fcf: 90, eps_fy: 1.1};
+  const v = S.valuation(f, 20, {ev_ebitda: 12, pe: 20});
+  close(v.market_cap, 2000, "market cap"); close(v.ev, 2500, "EV"); close(v.ev_ebitda, 10, "EV/EBITDA");
+  close(v.ev_revenue, 2.5, "EV/revenue"); close(v.pe, 2000 / 120, "P/E on net income"); close(v.pe_fy_eps, 20 / 1.1, "P/E on FY EPS");
+  close(v.fcf_yield, 0.045, "FCF yield");
+  close(v.price_at_ev_ebitda, (12 * 250 - 500) / 100, "price at target EV/EBITDA"); close(v.price_at_ev_ebitda_vs_price, 25 / 20 - 1, "vs price");
+  close(v.price_at_pe, 24, "price at target P/E");
+  close(S.valuation(f, v.price_at_ev_ebitda, {}).ev_ebitda, 12, "the implied price gives back the target multiple");
+  const loss = S.valuation({...f, net_income: -5, ebitda: -1}, 20, {pe: 15, ev_ebitda: 8});
+  assert.strictEqual(loss.pe, null); assert.strictEqual(loss.price_at_pe, null); assert.strictEqual(loss.ev_ebitda, null);
+  assert.strictEqual(S.valuation(f, null, {}).market_cap, null, "no price, no market cap");
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok   " + name); }

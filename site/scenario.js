@@ -182,6 +182,37 @@
             change: restBefore > 0 ? rest / restBefore - 1 : null};
   }
 
+
+  // Whether changing input `key` moves `metric` in `year`, holding the rest (for the sensitivity grid).
+  function affects(s, inp, key, year, metric, step) {
+    const at = v => { const ys = project(s, {...inp, [key]: v}, year); return ys[year - 1][metric]; };
+    const v0 = key === "y1" && !num(inp.y1) ? inp.g : inp[key];
+    const a = at(v0 - step), b = at(v0 + step);
+    if (a === null && b === null) return false;
+    return a === null || b === null || Math.abs(a - b) > 1e-9 * Math.max(1, Math.abs(a));
+  }
+
+  // Valuation from a share price the user enters: market cap on diluted shares, enterprise value
+  // with net debt, multiples on the figures given, and the price implied by target multiples.
+  function valuation(f, price, targets) {
+    const t = targets || {};
+    const out = {};
+    out.market_cap = num(price) && num(f.shares) && f.shares > 0 ? price * f.shares : null;
+    out.ev = num(out.market_cap) && num(f.net_debt) ? out.market_cap + f.net_debt : null;
+    const per = (a, b) => num(a) && num(b) && b > 0 ? a / b : null;
+    out.ev_ebitda = per(out.ev, f.ebitda);
+    out.ev_revenue = per(out.ev, f.revenue);
+    out.pe = per(out.market_cap, f.net_income);
+    out.pe_fy_eps = per(price, f.eps_fy);
+    out.fcf_yield = num(out.market_cap) && out.market_cap > 0 && num(f.fcf) ? f.fcf / out.market_cap : null;
+    out.price_at_ev_ebitda = num(t.ev_ebitda) && num(f.ebitda) && f.ebitda > 0 && num(f.net_debt) && f.shares > 0
+      ? (t.ev_ebitda * f.ebitda - f.net_debt) / f.shares : null;
+    out.price_at_pe = num(t.pe) && num(f.net_income) && f.net_income > 0 && f.shares > 0 ? t.pe * f.net_income / f.shares : null;
+    for (const k of ["price_at_ev_ebitda", "price_at_pe"])
+      out[k + "_vs_price"] = num(out[k]) && num(price) && price > 0 ? out[k] / price - 1 : null;
+    return out;
+  }
+
   // Link encoding: percent inputs in percent with up to 2 decimals, debt change in $ millions.
   function encode(inp) {
     return INPUTS.filter(d => !d.optional || num(inp[d.key])).map(d => `${d.key}:${+(d.unit === "usd" ? inp[d.key] / 1e6 : inp[d.key] * 100).toFixed(2)}`).join(",");
@@ -199,7 +230,7 @@
     return out;
   }
 
-  const api = {INPUTS, WATCH, STATUTORY_TAX, DEFAULT_RATE, start, baseInputs, presets, project, watch, reverse, grid, impliedRest, encode, decode};
+  const api = {INPUTS, WATCH, STATUTORY_TAX, DEFAULT_RATE, start, baseInputs, presets, project, watch, reverse, grid, impliedRest, affects, valuation, encode, decode};
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.Scenario = api;
 })(typeof window !== "undefined" ? window : globalThis);

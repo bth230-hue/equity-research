@@ -155,7 +155,7 @@ TTM_METRICS = ["revenue_cagr_3y", "ebitda_margin", "roic", "net_debt_to_ebitda",
 EBITDA_DEF = "operating income + reported D&A (not company-adjusted)"
 # Definitions shown with a metric wherever it appears.
 METRIC_HINTS = {"net_debt_to_ebitda": "EBITDA = " + EBITDA_DEF, "ebitda_margin": "EBITDA = " + EBITDA_DEF}
-EXTRA_KEYS = ["gross_profit", "operating_income", "ebitda", "net_debt", "d_and_a", "tax_rate"]
+EXTRA_KEYS = ["gross_profit", "operating_income", "ebitda", "net_debt", "d_and_a", "tax_rate", "diluted_shares"]
 
 NOT_REPORTED = "not reported"
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -1618,6 +1618,9 @@ def extract(companyfacts, sic="", debt_override=None):
     ttm_rows = ttm_rows[-QUARTERS:]
     skip, why = not_meaningful(str(sic or ""))
     for row in annual + quarterly + ttm_rows:
+        sh, sh_src = row.get("_shares") or (None, None)
+        # Weighted-average diluted shares for the period (the valuation calculator's share count).
+        row["metrics"]["diluted_shares"] = ok(sh, sh_src) if finite(sh) and sh > 0 else missing()
         row.pop("_shares", None), row.pop("_rev_ttm", None), row.pop("_q4", None)
         row["metrics"] = {k: row["metrics"][k] for k in METRIC_KEYS + EXTRA_KEYS}
         for k in skip:
