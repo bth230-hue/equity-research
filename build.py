@@ -246,6 +246,12 @@ def finish(companies):
     by_ticker = {c["ticker"]: c for c in companies}
     not_standard = analysis.mark_gross_margin_not_standard(companies)
     groups = analysis.peer_groups(companies)
+    by_cik = {}
+    for c in companies:
+        by_cik.setdefault(c.get("cik"), []).append(c["ticker"])
+    for c in companies:
+        others = sorted(t for t in by_cik.get(c.get("cik"), []) if t != c["ticker"])
+        c["share_classes"] = others  # other tickers of the same issuer
     for c in companies:
         g = groups[c["ticker"]]
         rows = analysis.peer_table(c, g["tickers"], by_ticker)
@@ -260,6 +266,23 @@ def finish(companies):
     return summary
 
 
+def previous_record(out, ticker):
+    """Last published record for `ticker`, if it has data."""
+    path = Path(out) / "companies" / f"{ticker}.json"
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return rec if rec.get("annual") or rec.get("quarterly") else None
+
+
+def previous_summary(out):
+    try:
+        return json.loads((Path(out) / "summary.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def write(companies, summary, out=OUT):
     tmp = out.with_name(out.name + ".tmp")
     if tmp.exists():
@@ -271,6 +294,8 @@ def write(companies, summary, out=OUT):
         index.append({"t": c["ticker"], "n": c["name"], "s": c["sector"], "sic": c["sic"],
                       "d": c["sic_description"]})
     (tmp / "index.json").write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
+    screen = [analysis.screen_row(c) for c in sorted(companies, key=lambda c: c["ticker"])]
+    (tmp / "screen.json").write_text(json.dumps(screen, separators=(",", ":")), encoding="utf-8")
     meta = {"metric_list": [{"key": k, "label": l, "kind": kind} for k, l, kind in F.METRICS]}
     (tmp / "summary.json").write_text(json.dumps({**summary, **meta}, indent=1), encoding="utf-8")
     if out.exists():
@@ -307,7 +332,8 @@ def main(argv=None):
     companies, errors = [], []
     class_cache = classeps.load_cache(CLASS_EPS_CACHE)
     override_cache = overrides.load_cache(OVERRIDE_CACHE)
-    class_eps_used = []
+    class_eps_used, kept = [], []
+    previous_built = previous_summary(Path(args.out)).get("built")
     for i, entry in enumerate(universe, 1):
         cik = entry["cik"]
         try:
@@ -336,7 +362,15 @@ def main(argv=None):
             companies.append(rec)
         except Exception as e:  # keep going; report at the end
             errors.append(f"{entry['ticker']}: {e}")
-            companies.append(company_record(entry, None, None))
+            prev = previous_record(Path(args.out), entry["ticker"])
+            if prev:
+                # Keep last week's figures rather than publish gaps; the page says so.
+                prev["kept_previous"] = {"reason": f"SEC download failed: {str(e)[:160]}",
+                                         "since": (prev.get("kept_previous") or {}).get("since") or previous_built}
+                companies.append(prev)
+                kept.append(entry["ticker"])
+            else:
+                companies.append(company_record(entry, None, None))
         if i % 50 == 0:
             print(f"{i} of {len(universe)} companies", flush=True)
 
@@ -352,6 +386,7 @@ def main(argv=None):
     summary["unmapped_sub_industries"] = unmapped
     summary["built"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     summary["errors"] = errors
+    summary["kept_previous"] = kept
     if len(errors) > max(10, len(universe) // 10):
         print("\n  ".join(errors[:30]))
         sys.exit(f"{len(errors)} companies failed; not writing the site data.")
@@ -365,6 +400,8 @@ def main(argv=None):
           f"{summary['non_financial']} ({summary['non_financial_complete_share']:.0%}).")
     for key, m in summary["metrics"].items():
         print(f"  {m['label']:<22} {m['count']:>4}  {m['share']:.0%}")
+    if kept:
+        print(f"Kept last published data for {len(kept)} companies whose SEC download failed: {', '.join(kept)}")
     if errors:
         print(f"{len(errors)} errors:\n  " + "\n  ".join(errors[:30]))
 

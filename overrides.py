@@ -31,6 +31,11 @@ TEN_K_PICKS = (0, 1, 2, 3, 4)  # five year-ends, each also in the later 10-K
 TEN_Q_PICKS = (0, 1, 2, 3, 4, 5)
 
 
+def permanent(error):
+    """A missing file (HTTP 404) or unreadable XML stays missing; network errors are retried."""
+    return getattr(error, "code", None) == 404 or type(error).__name__ == "ParseError"
+
+
 def load(path=OVERRIDES):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     return {k: v for k, v in data.items() if not k.startswith("_")}
@@ -89,6 +94,8 @@ def collect(ticker, cik, submissions, spec, fetch, cache):
             try:
                 cache[key] = parse(fetch(url), wanted)
             except Exception as e:  # no extracted instance, or a network error
+                if not permanent(e):
+                    continue  # try again next run instead of caching the failure
                 cache[key] = {"_error": str(e)[:120]}
         for k, values in cache[key].items():
             if not k.startswith("_"):

@@ -24,6 +24,11 @@ TEN_K_PICKS = (0, 2)       # the latest 10-K and the one two years earlier cover
 TEN_Q_PICKS = (0, 1, 2, 3)  # each 10-Q also carries the same quarter a year earlier
 
 
+def permanent(error):
+    """A missing file (HTTP 404) or unreadable XML stays missing; network errors are retried."""
+    return getattr(error, "code", None) == 404 or type(error).__name__ == "ParseError"
+
+
 def local(name):
     return name.split("}")[-1].split(":")[-1]
 
@@ -99,7 +104,11 @@ def collect(cik, submissions, fetch, cache):
             try:
                 cache[key] = parse_instance(fetch(url))
             except Exception as e:  # a filing without an extracted instance, or a network error
-                cache[key] = {"eps": [], "shares": {}, "error": str(e)[:120]}
+                missing = {"eps": [], "shares": {}, "error": str(e)[:120]}
+                if not permanent(e):
+                    out.append({**f, **missing})  # try again next run instead of caching the failure
+                    continue
+                cache[key] = missing
         out.append({**f, **cache[key]})
     return out
 

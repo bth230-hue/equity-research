@@ -88,6 +88,31 @@ td[title]{cursor:help}
 .empty{color:var(--muted);font-style:italic;font-size:14px}
 code{font:12.5px/1.4 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 .methods{font-size:14px}.methods li{margin:6px 0}
+.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.btn{border:1px solid #bacbce;background:var(--surface);border-radius:6px;padding:7px 12px;font-weight:600;cursor:pointer;font-size:13px;color:var(--ink);text-decoration:none}
+.btn:hover{background:var(--mist)}
+.cmp{position:relative;display:inline-block}
+.cmp input{padding:7px 10px;border:1px solid #bacbce;border-radius:6px;width:230px;font-size:13px;background:var(--surface)}
+.cmp .results{position:absolute;z-index:4;width:320px;margin-top:4px}
+td.src,td.nr.src{cursor:pointer}
+td.src:hover,td.src:focus-visible{background:var(--mist)}
+#srcpanel{position:fixed;right:16px;bottom:16px;width:min(420px,calc(100vw - 32px));max-height:70vh;overflow:auto;background:var(--surface);border:1px solid var(--rule);border-radius:12px;box-shadow:0 8px 24px #0003;padding:16px 18px;z-index:5;font-size:14px}
+#srcpanel[hidden]{display:none}
+#srcpanel h3{font-size:16px;margin:2px 0 8px;padding-right:28px}
+#srcpanel dl{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:4px 12px}
+#srcpanel dt{color:var(--muted);font-size:12px;font-weight:600}
+#srcpanel dd{margin:0;overflow-wrap:anywhere}
+#srcpanel .x{position:absolute;right:10px;top:10px;border:0;background:none;font-size:20px;cursor:pointer;color:var(--muted);line-height:1}
+.legend{display:flex;gap:16px;font-size:13px;margin:4px 0 6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+:root{--s1:#257de0;--s2:#f47230}
+td .b,th .b{display:block;color:var(--muted);font-weight:500}
+.filters{display:flex;flex-wrap:wrap;gap:14px;align-items:end;margin-bottom:12px}
+.filters label{font:bold 10px/1.4 -apple-system,sans-serif;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+.filters input[type=number]{display:block;margin-top:4px;width:110px;padding:8px 10px;border:1px solid #bacbce;border-radius:6px;background:var(--surface)}
+.filters .chk{display:flex;align-items:center;gap:6px;font:600 14px/1 -apple-system,sans-serif;text-transform:none;letter-spacing:0;color:var(--ink);padding-bottom:9px}
+th.sort{cursor:pointer;user-select:none}
+th.sort[aria-sort]::after{content:" ▾"}th.sort[aria-sort=ascending]::after{content:" ▴"}
 footer{padding:14px 0 28px;color:var(--muted);font-size:12px}
 @media(max-width:900px){.grid{grid-template-columns:1fr}.panel{padding:16px}.timeline li{grid-template-columns:86px 110px 1fr}}
 @media(prefers-color-scheme:dark){
@@ -97,17 +122,20 @@ footer{padding:14px 0 28px;color:var(--muted);font-size:12px}
  thead th{background:#1b2f36}.kpi{border-color:var(--rule)}
  .badge{background:#173a37;color:#bdeee2}.badge.k{background:#3d2e10;color:#f6d79c}.badge.e{background:#16304a;color:#bcd9f5}
  .banner{background:#16304a;color:#d6e8f8}.meter{background:#2a3d44}
+ :root{--s1:#338ced;--s2:#e76624}
+ .btn,.cmp input,.filters input[type=number]{background:#15262c;border-color:#3b5058}
 }
 </style>
 </head>
 <body>
 <header><div>
  <a class="brand" href="#/"><svg viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="15" width="5" height="10" rx="1.5" fill="#bdedde"/><rect x="11.5" y="9" width="5" height="16" rx="1.5" fill="#bdedde"/><rect x="21" y="3" width="5" height="22" rx="1.5" fill="#bdedde"/></svg>Equity Research Lookup</a>
- <nav><a href="#/">Search</a><a href="https://bth230-hue.github.io/regional-bank-monitor/">Regional Bank Monitor</a></nav>
+ <nav><a href="#/">Search</a><a href="#/screen">Screener</a><a href="https://bth230-hue.github.io/regional-bank-monitor/">Regional Bank Monitor</a></nav>
 </div></header>
 <main id="app"><p class="top dim">Loading…</p></main>
 <footer id="foot"></footer>
 <div class="tip" id="tip" hidden></div>
+<aside id="srcpanel" hidden role="dialog" aria-labelledby="srcTitle"><button class="x" aria-label="Close source">×</button><div id="srcBody"></div></aside>
 <script>
 "use strict";
 const BANK_MONITOR = "https://bth230-hue.github.io/regional-bank-monitor/";
@@ -147,10 +175,33 @@ async function boot(){
   route();
 }
 
+// Links carry the view: #/MAR?f=quarterly&m=fcf, #/MAR/vs/HLT?f=annual&m=revenue, #/screen?sector=Energy&g=5&fcf=1
+function hashParts(){
+  const h = location.hash.replace(/^#\/?/, ""), i = h.indexOf("?");
+  return {path: decodeURIComponent(i < 0 ? h : h.slice(0, i)), q: new URLSearchParams(i < 0 ? "" : h.slice(i + 1))};
+}
+function setParams(updates){
+  const {path, q} = hashParts();
+  Object.entries(updates).forEach(([k, v]) => v === null || v === undefined || v === "" ? q.delete(k) : q.set(k, v));
+  const qs = q.toString();
+  history.replaceState(null, "", "#/" + path + (qs ? "?" + qs : ""));
+}
+function readView(q){
+  if (q.get("f") === "quarterly" || q.get("f") === "annual") state.freq = q.get("f");
+  if (q.get("m") && state.metrics.some(m => m.key === q.get("m"))) state.metric = q.get("m");
+}
 function route(){
-  hideTip();
-  const m = location.hash.match(/^#\/([A-Za-z0-9.\-]+)/);
-  if (m) showCompany(m[1].toUpperCase()); else showHome();
+  hideTip(); closeSource();
+  const {path, q} = hashParts();
+  readView(q);
+  const vs = path.match(/^([A-Za-z0-9.\-]+)\/vs\/([A-Za-z0-9.\-]+)$/);
+  if (path === "screen") showScreen(q);
+  else if (vs) showCompare(vs[1].toUpperCase(), vs[2].toUpperCase());
+  else if (/^[A-Za-z0-9.\-]+$/.test(path)) showCompany(path.toUpperCase());
+  else showHome();
+}
+async function loadCompany(t){
+  return state.cache[t] || (state.cache[t] = await getJSON("data/companies/" + encodeURIComponent(t) + ".json"));
 }
 
 // ---------------- home ----------------
@@ -160,22 +211,22 @@ function searchBox(autofocus){
     <input id="q" type="search" placeholder="Ticker or company name, e.g. AAPL or Costco" autocomplete="off" ${autofocus?"autofocus":""} aria-controls="results" aria-autocomplete="list">
     <ul class="results" id="results" role="listbox"></ul></div>`;
 }
-function wireSearch(){
-  const q = document.getElementById("q"), list = document.getElementById("results");
+function wireSearch(qid = "q", lid = "results", hrefOf = t => "#/" + t, exclude = null){
+  const q = document.getElementById(qid), list = document.getElementById(lid);
   let sel = 0, hits = [];
   const draw = () => {
     const s = q.value.trim().toLowerCase();
     if (!s) { list.innerHTML = ""; hits = []; return; }
     const score = c => c.t.toLowerCase() === s ? 0 : c.t.toLowerCase().startsWith(s) ? 1 : c.n.toLowerCase().startsWith(s) ? 2 : c.n.toLowerCase().includes(s) ? 3 : 9;
-    hits = state.index.map(c => [score(c), c]).filter(x => x[0] < 9).sort((a,b) => a[0]-b[0] || a[1].t.localeCompare(b[1].t)).slice(0, 12).map(x => x[1]);
+    hits = state.index.filter(c => c.t !== exclude).map(c => [score(c), c]).filter(x => x[0] < 9).sort((a,b) => a[0]-b[0] || a[1].t.localeCompare(b[1].t)).slice(0, 12).map(x => x[1]);
     sel = Math.min(sel, Math.max(hits.length-1, 0));
-    list.innerHTML = hits.length ? hits.map((c,i) => `<li><a role="option" href="#/${esc(c.t)}" aria-selected="${i===sel}"><b>${esc(c.t)}</b>${esc(c.n)}<span class="dim">${esc(c.s)}</span></a></li>`).join("") : '<li><a aria-disabled="true"><span class="dim">No S&amp;P 500 company matches.</span></a></li>';
+    list.innerHTML = hits.length ? hits.map((c,i) => `<li><a role="option" href="${esc(hrefOf(c.t))}" aria-selected="${i===sel}"><b>${esc(c.t)}</b>${esc(c.n)}<span class="dim">${esc(c.s)}</span></a></li>`).join("") : '<li><a aria-disabled="true"><span class="dim">No S&amp;P 500 company matches.</span></a></li>';
   };
   q.addEventListener("input", () => { sel = 0; draw(); });
   q.addEventListener("keydown", e => {
     if (e.key === "ArrowDown") { sel = Math.min(sel+1, hits.length-1); draw(); e.preventDefault(); }
     else if (e.key === "ArrowUp") { sel = Math.max(sel-1, 0); draw(); e.preventDefault(); }
-    else if (e.key === "Enter" && hits[sel]) { location.hash = "#/" + hits[sel].t; }
+    else if (e.key === "Enter" && hits[sel]) { location.hash = hrefOf(hits[sel].t); }
   });
 }
 
@@ -197,7 +248,8 @@ function showHome(){
       <p class="dim" style="margin-top:8px">Operating margin counts an EBIT margin for companies without an operating income line.</p>
      </section>
      <section class="panel methods"><h2>How it works</h2><ul>
-      <li>Values come from each company's SEC <a href="https://www.sec.gov/search-filings/edgar-application-programming-interfaces">companyfacts</a> file. Each value records its XBRL tag; hover a table cell to see it.</li>
+      <li>Values come from each company's SEC <a href="https://www.sec.gov/search-filings/edgar-application-programming-interfaces">companyfacts</a> file. Each value records its XBRL tag; click any value for its tag, filing and the SEC data behind it, or download a CSV with sources.</li>
+      <li>Compare two companies from any company page, or filter the index with the <a href="#/screen">screener</a>. Every view has a shareable link.</li>
       <li>Common tag variants are mapped (for example <code>Revenues</code> and <code>RevenueFromContractWithCustomerExcludingAssessedTax</code>). Quarters that are filed only as year-to-date totals are the difference of two year-to-date values.</li>
       <li>Ratios for quarters use the trailing four quarters. ROIC is after-tax operating income over average debt plus equity less cash.</li>
       <li>Values must be finite and possible (no margin above 100%, no negative revenue, cash or debt). Anything else shows as <i>not reported</i>; nothing is estimated.</li>
@@ -213,7 +265,7 @@ async function showCompany(t){
   if (!state.index.some(c => c.t === t)) { app.innerHTML = `<div class="top"><h1>${esc(t)}</h1><p>Not in the S&amp;P 500 list. <a href="#/">Search again</a>.</p></div>`; return; }
   app.innerHTML = '<p class="top dim">Loading ' + esc(t) + '…</p>';
   let c;
-  try { c = state.cache[t] || (state.cache[t] = await getJSON("data/companies/" + encodeURIComponent(t) + ".json")); }
+  try { c = await loadCompany(t); }
   catch (e) { app.innerHTML = '<p class="top">Could not load ' + esc(t) + '.</p>'; return; }
   document.title = `${c.ticker} · ${c.name} | Equity Research Lookup`;
   const hasData = (c.annual||[]).length || (c.quarterly||[]).length;
@@ -222,6 +274,11 @@ async function showCompany(t){
     <span class="caps">${esc(c.sector)}${c.industry?" · "+esc(c.industry):""}</span>
     <h1>${esc(c.name)} <span class="dim" style="font:600 20px/1 -apple-system,sans-serif">${esc(c.ticker)}</span></h1>
     <p class="dim">SIC ${esc(c.sic)} ${esc(c.sic_description)}${c.fiscal_year_end?` · fiscal year ends ${MONTHS[+c.fiscal_year_end.slice(0,2)-1]} ${+c.fiscal_year_end.slice(2)}`:""} · <a href="${esc(c.edgar)}">EDGAR filings</a> · <a href="#/">New search</a></p>
+    <div class="actions">
+      <div class="cmp"><input id="cq" type="search" placeholder="Compare with… ticker or name" autocomplete="off" aria-label="Compare with another company" aria-controls="cres"><ul class="results" id="cres" role="listbox"></ul></div>
+      <button class="btn" id="csv">Download CSV with sources</button>
+      <button class="btn" id="copy">Copy link</button>
+    </div>
    </div>
    ${bank}${staleNote(c)}
    ${hasData ? "" : '<div class="panel"><p class="empty">The SEC has no XBRL financial data for this company. Its filings may still be listed below.</p></div>'}
@@ -244,13 +301,24 @@ async function showCompany(t){
    </div>`;
   const sel = document.getElementById("metric");
   sel.value = state.metric;
-  sel.addEventListener("change", () => { state.metric = sel.value; drawChart(c); });
-  document.querySelectorAll(".toggle button").forEach(b => b.addEventListener("click", () => { state.freq = b.dataset.f; drawChart(c); drawTable(c); }));
+  sel.addEventListener("change", () => { state.metric = sel.value; setParams({m: state.metric}); drawChart(c); });
+  document.querySelectorAll(".toggle button").forEach(b => b.addEventListener("click", () => { state.freq = b.dataset.f; setParams({f: state.freq}); drawChart(c); drawTable(c); }));
+  wireSearch("cq", "cres", u => `#/${c.ticker}/vs/${u}?f=${state.freq}&m=${state.metric}`, c.ticker);
+  document.getElementById("csv").addEventListener("click", () => downloadCSV(`${c.ticker}-sec-fundamentals.csv`, csvRows([c])));
+  wireCopy();
+  document.getElementById("table").addEventListener("click", e => sourceFromCell(e, c));
+  document.getElementById("table").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") sourceFromCell(e, c); });
+  document.getElementById("peers").addEventListener("click", e => sourceFromCell(e, c));
+  document.getElementById("peers").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") sourceFromCell(e, c); });
   drawChart(c); drawTable(c); drawNote(c); drawPeers(c); drawCredit(c); drawFilings(c);
 }
 
 const rowsFor = (c, freq) => c[freq] || [];
 function staleNote(c){
+  const kept = c.kept_previous ? `<div class="banner">The latest SEC download for ${esc(c.name)} failed, so this page keeps the figures published${c.kept_previous.since ? " on " + esc(c.kept_previous.since.slice(0,10)) : " earlier"}. ${esc(c.kept_previous.reason)}.</div>` : "";
+  return kept + lagNote(c);
+}
+function lagNote(c){
   const q = (c.quarterly||[]).concat(c.annual||[]).map(r => r.end).sort().pop();
   const filed = (c.filings||[]).filter(f => /^10-[KQ]/.test(f.form) && f.period).map(f => f.period).sort().pop();
   if (!q || !filed || filed <= q) return "";
@@ -303,6 +371,8 @@ function drawChart(c){
       showTip(e, `<b>${esc(periodLabel(rows[i], state.freq))}</b><br>${cell.label ? esc(cell.label) + ": " : ""}${cell.v !== null ? esc(fmt(cell.v, kind)) : "<i>" + esc(cell.why) + "</i>"}${cell.src ? `<br><span style="opacity:.8">${esc(cell.src)}</span>` : ""}`);
     };
     h.addEventListener("mousemove", show);
+    h.style.cursor = "pointer";
+    h.addEventListener("click", () => { hideTip(); openSource(c, state.freq, i, key); });
     h.addEventListener("mouseleave", () => { hideTip(); el.querySelectorAll(".bar").forEach(b => b.classList.remove("hl")); });
   });
 }
@@ -322,9 +392,10 @@ function showTip(e, html){
 }
 function hideTip(){ tip.hidden = true; }
 
-function cellHTML(cell, kind){
-  if (!cell || cell.v === null || cell.v === undefined) return `<td class="nr" title="${esc((cell && cell.src) ? cell.why + " · " + cell.src : (cell ? cell.why : "not reported"))}">${esc(cell && cell.why && cell.why.startsWith("not meaningful") ? "n/m" : cell && cell.why && cell.why.startsWith("not standard") ? "not standard" : cell && cell.why && cell.why.startsWith("failed") ? "failed check" : "not reported")}</td>`;
-  return `<td title="${esc(cell.src || "")}">${cell.label ? `<small class="tag">${esc(({"EBIT margin": "EBIT", "continuing operations": "Cont. ops", "cash interest paid": "Cash int."})[cell.label] || cell.label)}</small> ` : ""}${esc(fmt(cell.v, kind))}</td>`;
+function cellHTML(cell, kind, ref){
+  const a = ref ? ` data-ref="${esc(ref)}" tabindex="0" role="button"` : "";
+  if (!cell || cell.v === null || cell.v === undefined) return `<td class="nr${ref ? " src" : ""}"${a} title="${esc((cell && cell.src) ? cell.why + " · " + cell.src : (cell ? cell.why : "not reported"))}">${esc(cell && cell.why && cell.why.startsWith("not meaningful") ? "n/m" : cell && cell.why && cell.why.startsWith("not standard") ? "not standard" : cell && cell.why && cell.why.startsWith("failed") ? "failed check" : "not reported")}</td>`;
+  return `<td${ref ? ' class="src"' : ""}${a} title="${esc(cell.src || "")}">${cell.label ? `<small class="tag">${esc(({"EBIT margin": "EBIT", "continuing operations": "Cont. ops", "cash interest paid": "Cash int."})[cell.label] || cell.label)}</small> ` : ""}${esc(fmt(cell.v, kind))}</td>`;
 }
 
 function drawTable(c){
@@ -333,8 +404,8 @@ function drawTable(c){
   const el = document.getElementById("table");
   if (!rows.length) { el.innerHTML = '<p class="empty">No periods reported.</p>'; return; }
   let h = `<table><thead><tr><th>Metric</th>${rows.map(r => `<th>${esc(periodLabel(r, state.freq))}</th>`).join("")}</tr></thead><tbody>`;
-  state.metrics.forEach(m => { h += `<tr><th>${esc(m.label)}${state.freq==="quarterly" && ["roic","net_debt_to_ebitda","interest_coverage"].includes(m.key) ? ' <small>TTM</small>' : ""}</th>${rows.map(r => cellHTML(r.metrics[m.key], m.kind)).join("")}</tr>`; });
-  el.innerHTML = h + `</tbody></table><p class="dim" style="margin-top:8px">Hover a value for its XBRL tag or formula, or a gap for the reason. n/m: not meaningful for this kind of company. EBIT: EBIT margin, shown where the company reports no operating income line. Class A and similar: EPS of the largest share class, where EPS is reported only by class. Cont. ops: EPS from continuing operations, the only diluted EPS tagged. Cash int.: coverage over cash interest paid, where interest expense is not tagged. Not standard: gross margin, where under a quarter of the industry reports cost of revenue.</p>`;
+  state.metrics.forEach(m => { h += `<tr><th>${esc(m.label)}${state.freq==="quarterly" && ["roic","net_debt_to_ebitda","interest_coverage"].includes(m.key) ? ' <small>TTM</small>' : ""}</th>${rows.map((r, i) => cellHTML(r.metrics[m.key], m.kind, `${state.freq}|${i}|${m.key}`)).join("")}</tr>`; });
+  el.innerHTML = h + `</tbody></table><p class="dim" style="margin-top:8px">Click any value for its source: the XBRL tag or formula, the filing and the SEC data behind it. Click a gap for the reason. n/m: not meaningful for this kind of company. EBIT: EBIT margin, shown where the company reports no operating income line. Class A and similar: EPS of the largest share class, where EPS is reported only by class. Cont. ops: EPS from continuing operations, the only diluted EPS tagged. Cash int.: coverage over cash interest paid, where interest expense is not tagged. Not standard: gross margin, where under a quarter of the industry reports cost of revenue.</p>`;
 }
 
 function drawNote(c){
@@ -352,13 +423,13 @@ function drawPeers(c){
   const tried = (p.tried || []).slice(0, -1).filter(x => x.peers < 3);
   const why = tried.length ? ` <small>(${tried.map(x => `${esc(x.label)} ${esc(x.name)} has ${x.peers === 0 ? "no other" : "only " + x.peers} S&amp;P 500 ${x.peers === 1 ? "company" : "companies"}`).join("; ")})</small>` : "";
   const name = p.basis ? (p.basis.startsWith("sic") ? esc(p.name) : `${esc(p.label)}: ${esc(p.name)}`) : "no grouping";
-  let h = `<h2>Peers by ${name}${why}</h2><p class="dim" style="margin-bottom:10px">Grouped by GICS sub-industry, then GICS industry, then SIC code when fewer than three peers remain. Latest fiscal year for each company${yr ? `; ${esc(c.ticker)} is ${esc(periodLabel(yr, "annual"))}` : ""}. Medians exclude ${esc(c.ticker)}. Rank 1 is the highest value.</p>`;
+  let h = `<h2>Peers by ${name}${why}</h2><p class="dim" style="margin-bottom:10px">Grouped by GICS sub-industry, then GICS industry, then SIC code when fewer than three peers remain. Latest fiscal year for each company${yr ? `; ${esc(c.ticker)} is ${esc(periodLabel(yr, "annual"))}` : ""}. Medians exclude ${esc(c.ticker)}${(c.share_classes||[]).length ? ` and its other share class${c.share_classes.length > 1 ? "es" : ""} (${c.share_classes.map(esc).join(", ")})` : ""}; each company counts once, whatever its number of share classes. Rank 1 is the highest value.</p>`;
   if (!p.tickers.length) { el.innerHTML = h + '<p class="empty">No other S&amp;P 500 company shares this group.</p>'; return; }
   h += `<div class="scroller"><table><thead><tr><th>Metric</th><th>${esc(c.ticker)}</th><th>Peer median</th><th>Rank</th><th>Peers reporting</th></tr></thead><tbody>`;
   p.rows.forEach(r => {
     const kind = kindOf(r.metric);
     const own = yr ? yr.metrics[r.metric] : null;
-    h += `<tr><th>${esc(labelOf(r.metric))}</th>${cellHTML(own, kind)}<td>${r.median === null ? '<span class="dim"><i>not reported</i></span>' : esc(fmt(r.median, kind))}</td><td>${r.rank ? `${r.rank} of ${r.of}` : "–"}</td><td>${r.peer_count} of ${p.tickers.length}</td></tr>`;
+    h += `<tr><th>${esc(labelOf(r.metric))}</th>${cellHTML(own, kind, own ? `annual|${c.annual.length-1}|${r.metric}` : "")}<td>${r.median === null ? '<span class="dim"><i>not reported</i></span>' : esc(fmt(r.median, kind))}</td><td>${r.rank ? `${r.rank} of ${r.of}` : "–"}</td><td>${r.peer_count} of ${p.tickers.length}</td></tr>`;
   });
   h += `</tbody></table></div><p class="peers-list">Peer group: ${p.tickers.map(x => `<a href="#/${esc(x.ticker)}">${esc(x.ticker)}</a> ${esc(x.name)}`).join(" · ")}</p>`;
   el.innerHTML = h;
@@ -408,6 +479,223 @@ function drawFilings(c){
     return `<li><span class="dim">${esc(x.filed)}</span><span><span class="badge ${cls}">${esc(x.form)}</span></span><a href="${esc(x.url)}">${esc(what || "Open filing")}</a></li>`;
   }).join("") + "</ul>";
   el.innerHTML = h;
+}
+
+// ---------------- sources, links and CSV ----------------
+function wireCopy(){
+  const b = document.getElementById("copy");
+  if (!b) return;
+  b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(location.href); b.textContent = "Link copied"; }
+    catch (e) { b.textContent = "Copy the address bar"; }
+    setTimeout(() => { b.textContent = "Copy link"; }, 2000);
+  });
+}
+function sourceFromCell(e, c){
+  const td = e.target.closest("td[data-ref]");
+  if (!td) return;
+  e.preventDefault();
+  const [freq, i, key] = td.dataset.ref.split("|");
+  openSource(c, freq, +i, key, td);
+}
+const pad10 = n => String(n).padStart(10, "0");
+function filingFor(c, freq, row){
+  const f = c.filings || [], near = x => x.period && Math.abs(new Date(x.period) - new Date(row.end)) <= 5 * 864e5;
+  if (freq === "quarterly") return f.find(x => /^10-Q/.test(x.form) && near(x)) || f.find(x => /^10-K/.test(x.form) && near(x));
+  return f.find(x => /^10-K/.test(x.form) && near(x));
+}
+let lastFocus = null;
+function openSource(c, freq, i, key, from){
+  const row = (c[freq] || [])[i];
+  if (!row) return;
+  const cell = row.metrics[key] || {v: null, why: "not reported"}, kind = kindOf(key);
+  const ttm = freq === "quarterly" && ["roic","net_debt_to_ebitda","interest_coverage"].includes(key);
+  const tags = [...new Set((cell.src || "").match(/us-gaap:\w+/g) || [])];
+  const filing = filingFor(c, freq, row);
+  const exact = cell.v !== null && kind === "usd" ? (cell.v < 0 ? "-$" : "$") + Math.abs(cell.v).toLocaleString("en-US", {maximumFractionDigits: 0}) : "";
+  let h = `<span class="caps">${esc(c.ticker)} · source</span><h3 id="srcTitle">${esc(labelOf(key))}, ${esc(periodLabel(row, freq))}</h3><dl>`;
+  h += `<dt>Value</dt><dd>${cell.v !== null ? `<b>${esc(fmt(cell.v, kind))}</b>${exact && exact !== fmt(cell.v, kind) ? ` <span class="dim">(${esc(exact)})</span>` : ""}` : `<i>${esc(cell.why || "not reported")}</i>`}</dd>`;
+  if (cell.label) h += `<dt>Shown as</dt><dd>${esc(cell.label)}</dd>`;
+  h += `<dt>Period</dt><dd>${freq === "annual" ? "Fiscal year" : "Quarter"} ended ${esc(row.end)}${ttm ? "; ratio on the trailing four quarters" : ""}</dd>`;
+  if (cell.src) h += `<dt>${tags.length && /^us-gaap:\w+$/.test(cell.src.trim()) ? "XBRL tag" : "Tag or formula"}</dt><dd><code>${esc(cell.src)}</code></dd>`;
+  if (cell.rejected !== undefined) h += `<dt>Rejected value</dt><dd>${esc(money(cell.rejected))}</dd>`;
+  const parts = key === "total_debt" && cell.parts;
+  if (parts) h += `<dt>Components</dt><dd>${parts.map(p => `${esc(p.label)}: ${esc(money(p.v))}${p.finance_arm ? " (finance arm)" : ""}<br><code>${esc(p.tag)}</code>`).join("<br>")}</dd>`;
+  h += `<dt>Filing</dt><dd>${filing ? `<a href="${esc(filing.url)}">${esc(filing.form)} filed ${esc(filing.filed)}</a><br><span class="dim">When several filings report a period, the latest one's value is used.</span>` : `<a href="${esc(c.edgar)}">EDGAR filing list</a>`}</dd>`;
+  if (tags.length) h += `<dt>SEC data</dt><dd>${tags.map(t => `<a href="https://data.sec.gov/api/xbrl/companyconcept/CIK${pad10(c.cik)}/us-gaap/${esc(t.slice(8))}.json">${esc(t.slice(8))}</a>`).join("<br>")}</dd>`;
+  h += "</dl>";
+  document.getElementById("srcBody").innerHTML = h;
+  const panel = document.getElementById("srcpanel");
+  lastFocus = from || document.activeElement;
+  panel.hidden = false;
+  panel.querySelector(".x").focus();
+}
+function closeSource(){
+  const panel = document.getElementById("srcpanel");
+  if (panel.hidden) return;
+  panel.hidden = true;
+  if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
+}
+document.querySelector("#srcpanel .x").addEventListener("click", closeSource);
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeSource(); });
+
+function csvRows(companies){
+  const out = [["ticker","company","frequency","period_end","metric","value","label","source","reason_if_missing"]];
+  companies.forEach(c => ["annual","quarterly"].forEach(freq => (c[freq] || []).forEach(r => state.metrics.forEach(m => {
+    const x = r.metrics[m.key] || {v: null, why: "not reported"};
+    out.push([c.ticker, c.name, freq, r.end, m.label, x.v === null || x.v === undefined ? "" : x.v, x.label || "", x.src || "", x.v === null || x.v === undefined ? (x.why || "not reported") : ""]);
+  }))));
+  return out;
+}
+function downloadCSV(name, rows){
+  const q = v => { const t = String(v ?? ""); return /[",\n]/.test(t) || /^[=+\-@]/.test(t) && isNaN(+t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const blob = new Blob(["\ufeff" + rows.map(r => r.map(q).join(",")).join("\r\n")], {type: "text/csv;charset=utf-8"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ---------------- compare ----------------
+function alignRows(a, b, freq){
+  // Fiscal years pair by order from the latest; quarters pair when their ends fall within 46 days.
+  const ra = a[freq] || [], rb = b[freq] || [];
+  if (freq === "annual") return ra.map((r, i) => [r, rb[rb.length - ra.length + i] || null, i, rb.length - ra.length + i]);
+  return ra.map((r, i) => {
+    let best = -1;
+    rb.forEach((x, j) => { const d = Math.abs(new Date(x.end) - new Date(r.end)); if (d <= 46 * 864e5 && (best < 0 || d < Math.abs(new Date(rb[best].end) - new Date(r.end)))) best = j; });
+    return [r, best < 0 ? null : rb[best], i, best];
+  });
+}
+async function showCompare(ta, tb){
+  for (const t of [ta, tb]) if (!state.index.some(c => c.t === t)) { app.innerHTML = `<div class="top"><h1>${esc(t)}</h1><p>Not in the S&amp;P 500 list. <a href="#/">Search again</a>.</p></div>`; return; }
+  app.innerHTML = '<p class="top dim">Loading ' + esc(ta) + " and " + esc(tb) + '…</p>';
+  let a, b;
+  try { [a, b] = await Promise.all([loadCompany(ta), loadCompany(tb)]); }
+  catch (e) { app.innerHTML = '<p class="top">Could not load the companies.</p>'; return; }
+  document.title = `${a.ticker} vs ${b.ticker} | Equity Research Lookup`;
+  app.innerHTML = `<div class="top"><span class="caps">Compare</span>
+    <h1><a href="#/${esc(a.ticker)}" style="font-weight:inherit">${esc(a.name)}</a> <span class="dim" style="font:600 20px/1 -apple-system,sans-serif">vs</span> <a href="#/${esc(b.ticker)}" style="font-weight:inherit">${esc(b.name)}</a></h1>
+    <p class="dim">${esc(a.ticker)}: ${esc(a.industry || a.sector)} · ${esc(b.ticker)}: ${esc(b.industry || b.sector)}. Fiscal years pair by order, latest with latest; quarters pair when they end within about six weeks. Column headers show each company's actual period.</p>
+    <div class="actions">
+      <a class="btn" href="#/${esc(b.ticker)}/vs/${esc(a.ticker)}?f=${state.freq}&m=${state.metric}">Swap</a>
+      <div class="cmp"><input id="cq" type="search" placeholder="Compare ${esc(a.ticker)} with another…" autocomplete="off" aria-label="Compare with another company" aria-controls="cres"><ul class="results" id="cres" role="listbox"></ul></div>
+      <button class="btn" id="csv">Download CSV with sources</button>
+      <button class="btn" id="copy">Copy link</button>
+    </div></div>
+    <section class="panel">
+      <div class="controls">
+        <div><label for="metric">Metric</label><select id="metric">${state.metrics.map(m => `<option value="${m.key}">${esc(m.label)}</option>`).join("")}</select></div>
+        <div class="toggle" role="group" aria-label="Period"><button data-f="annual">Annual</button><button data-f="quarterly">Quarterly</button></div>
+      </div>
+      <div class="legend"><span><i style="background:var(--s1)"></i>${esc(a.ticker)}</span><span><i style="background:var(--s2)"></i>${esc(b.ticker)}</span></div>
+      <div id="chart"></div>
+    </section>
+    <section class="panel"><h2 id="tblHead"></h2><div class="scroller" id="table"></div></section>`;
+  const sel = document.getElementById("metric");
+  sel.value = state.metric;
+  const redraw = () => { document.querySelectorAll(".toggle button").forEach(x => x.setAttribute("aria-pressed", x.dataset.f === state.freq)); drawCompareChart(a, b); drawCompareTable(a, b); };
+  sel.addEventListener("change", () => { state.metric = sel.value; setParams({m: state.metric}); drawCompareChart(a, b); });
+  document.querySelectorAll(".toggle button").forEach(x => x.addEventListener("click", () => { state.freq = x.dataset.f; setParams({f: state.freq}); redraw(); }));
+  wireSearch("cq", "cres", u => `#/${a.ticker}/vs/${u}?f=${state.freq}&m=${state.metric}`, a.ticker);
+  document.getElementById("csv").addEventListener("click", () => downloadCSV(`${a.ticker}-vs-${b.ticker}-sec-fundamentals.csv`, csvRows([a, b])));
+  wireCopy();
+  const tbl = document.getElementById("table");
+  const pick = e => { const td = e.target.closest("td[data-ref]"); if (!td) return; e.preventDefault(); const [who, freq, i, key] = td.dataset.ref.split("|"); openSource(who === "a" ? a : b, freq, +i, key, td); };
+  tbl.addEventListener("click", pick);
+  tbl.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") pick(e); });
+  redraw();
+}
+function drawCompareChart(a, b){
+  const key = state.metric, kind = kindOf(key), pairs = alignRows(a, b, state.freq);
+  const el = document.getElementById("chart");
+  if (!pairs.length) { el.innerHTML = '<p class="empty">No periods reported.</p>'; return; }
+  const val = r => r && r.metrics[key] && r.metrics[key].v !== null && r.metrics[key].v !== undefined ? r.metrics[key].v : null;
+  const vals = pairs.flatMap(([x, y]) => [val(x), val(y)]).filter(v => v !== null);
+  const W = Math.max(480, Math.min(1000, el.clientWidth || 960)), H = 280, L = 58, R = 8, T = 10, B = 30;
+  let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals); if (lo === hi) hi = lo + 1;
+  const ticks = niceTicks(lo, hi, 4); lo = Math.min(lo, ticks[0]); hi = Math.max(hi, ticks[ticks.length-1]);
+  const y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const step = (W - L - R) / pairs.length, bw = Math.min(22, step * 0.3);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(labelOf(key))}: ${esc(a.ticker)} and ${esc(b.ticker)} by period"><g class="grid">`;
+  ticks.forEach(t => { svg += `<line x1="${L}" x2="${W-R}" y1="${y(t)}" y2="${y(t)}"/><text x="${L-6}" y="${y(t)+4}" text-anchor="end">${esc(fmt(t, kind))}</text>`; });
+  svg += `</g><line class="zero" x1="${L}" x2="${W-R}" y1="${y(0)}" y2="${y(0)}"/>`;
+  pairs.forEach(([ra, rb], i) => {
+    const cx = L + step * i + step / 2;
+    [[ra, -1, "var(--s1)"], [rb, 1, "var(--s2)"]].forEach(([r, side, color]) => {
+      const v = val(r), x0 = cx + side * (bw / 2 + 1) - bw / 2;  // 2px gap between the pair
+      if (v === null) { svg += `<text class="nr" x="${x0 + bw/2}" y="${y(0) - 6}" text-anchor="middle">n/r</text>`; return; }
+      const y0 = y(0), y1 = y(v), top = Math.min(y0, y1), h = Math.max(Math.abs(y1 - y0), 1), rr = Math.min(4, h/2, bw/2);
+      const d = v >= 0 ? `M${x0},${y0}V${top+rr}Q${x0},${top} ${x0+rr},${top}H${x0+bw-rr}Q${x0+bw},${top} ${x0+bw},${top+rr}V${y0}Z`
+                       : `M${x0},${y0}V${top+h-rr}Q${x0},${top+h} ${x0+rr},${top+h}H${x0+bw-rr}Q${x0+bw},${top+h} ${x0+bw},${top+h-rr}V${y0}Z`;
+      svg += `<path d="${d}" fill="${color}"/>`;
+    });
+    svg += `<text x="${cx}" y="${H-12}" text-anchor="middle">${esc(shortLabel(ra, state.freq))}</text>`;
+    svg += `<rect class="hit" data-i="${i}" x="${cx-step/2}" y="${T}" width="${step}" height="${H-T-B}"/>`;
+  });
+  el.innerHTML = svg + "</svg>";
+  el.querySelectorAll(".hit").forEach(hr => {
+    const [ra, rb] = pairs[+hr.dataset.i];
+    const line = (c, r) => { const x = r && r.metrics[key]; return `${esc(c.ticker)} ${r ? esc(periodLabel(r, state.freq)) : ""}: ${x && x.v !== null && x.v !== undefined ? esc(fmt(x.v, kind)) : "<i>" + esc(r ? (x && x.why) || "not reported" : "no matching period") + "</i>"}`; };
+    hr.addEventListener("mousemove", e => showTip(e, `<b>${esc(labelOf(key))}</b><br>${line(a, ra)}<br>${line(b, rb)}`));
+    hr.addEventListener("mouseleave", hideTip);
+  });
+}
+function drawCompareTable(a, b){
+  const pairs = alignRows(a, b, state.freq);
+  document.getElementById("tblHead").textContent = state.freq === "annual" ? "Five fiscal years" : "Eight quarters";
+  const el = document.getElementById("table");
+  if (!pairs.length) { el.innerHTML = '<p class="empty">No periods reported.</p>'; return; }
+  const head = pairs.map(([ra, rb]) => `<th>${esc(a.ticker)} ${esc(periodLabel(ra, state.freq))}<span class="b">${esc(b.ticker)} ${rb ? esc(periodLabel(rb, state.freq)) : "no match"}</span></th>`).join("");
+  let h = `<table><thead><tr><th>Metric</th><th></th>${head}</tr></thead><tbody>`;
+  state.metrics.forEach(m => {
+    h += `<tr><th rowspan="2">${esc(m.label)}</th><td style="text-align:left"><span class="legend" style="margin:0"><span><i style="background:var(--s1)"></i>${esc(a.ticker)}</span></span></td>${pairs.map(([ra], i) => cellHTML(ra.metrics[m.key], m.kind, `a|${state.freq}|${i}|${m.key}`)).join("")}</tr>`;
+    h += `<tr><td style="text-align:left;border-top:0"><span class="legend" style="margin:0"><span><i style="background:var(--s2)"></i>${esc(b.ticker)}</span></span></td>${pairs.map(([, rb, , j]) => rb ? cellHTML(rb.metrics[m.key], m.kind, `b|${state.freq}|${j}|${m.key}`) : '<td class="nr">no match</td>').join("")}</tr>`;
+  });
+  el.innerHTML = h + `</tbody></table><p class="dim" style="margin-top:8px">Click any value for its source.</p>`;
+}
+
+// ---------------- screener ----------------
+async function showScreen(q){
+  document.title = "Screener | Equity Research Lookup";
+  app.innerHTML = '<p class="top dim">Loading the screener…</p>';
+  try { state.screen = state.screen || await getJSON("data/screen.json"); }
+  catch (e) { app.innerHTML = '<p class="top">The screener data has not been built yet.</p>'; return; }
+  const sectors = [...new Set(state.screen.map(r => r.s).filter(Boolean))].sort();
+  app.innerHTML = `<div class="top"><span class="caps">Screener</span><h1>Screen the S&amp;P 500</h1>
+    <p class="dim">Latest fiscal year against the one before, from SEC filings. Leave a box empty to skip that filter. A company missing a value a filter needs is left out.</p></div>
+    <section class="panel">
+      <div class="filters">
+        <div><label for="fs">Sector</label><select id="fs"><option value="">All sectors</option>${sectors.map(x => `<option>${esc(x)}</option>`).join("")}</select></div>
+        <div><label for="fg">Revenue growth at least (%)</label><input id="fg" type="number" step="1" inputmode="decimal"></div>
+        <div><label for="fm">Operating margin change at least (pts)</label><input id="fm" type="number" step="0.5" inputmode="decimal"></div>
+        <div><label class="chk"><input id="ff" type="checkbox"> Positive free cash flow</label></div>
+      </div>
+      <div class="actions" style="margin:0 0 10px"><span id="count" class="dim" aria-live="polite"></span><button class="btn" id="csv">Download CSV</button><button class="btn" id="copy">Copy link</button></div>
+      <div class="scroller" id="screen"></div>
+    </section>`;
+  const fs = document.getElementById("fs"), fg = document.getElementById("fg"), fm = document.getElementById("fm"), ff = document.getElementById("ff");
+  fs.value = sectors.includes(q.get("sector")) ? q.get("sector") : "";
+  fg.value = q.get("g") ?? ""; fm.value = q.get("dm") ?? ""; ff.checked = q.get("fcf") === "1";
+  let sort = q.get("sort") || "g", dir = q.get("dir") === "asc" ? 1 : -1, shown = [];
+  const cols = [["t","Ticker"],["n","Company"],["s","Sector"],["end","Fiscal year"],["rev","Revenue"],["g","Revenue growth"],["om","Operating margin"],["dm","Margin change"],["fcf","Free cash flow"]];
+  const show = (k, v) => v === null || v === undefined ? '<span class="dim">–</span>' : k === "rev" || k === "fcf" ? esc(money(v)) : k === "g" || k === "om" ? esc((v*100).toFixed(1) + "%") : k === "dm" ? esc((v >= 0 ? "+" : "") + (v*100).toFixed(1) + " pts") : k === "end" ? esc(mon(v)) : esc(v);
+  const draw = () => {
+    const g = fg.value === "" ? null : +fg.value / 100, dm = fm.value === "" ? null : +fm.value / 100;
+    shown = state.screen.filter(r => (!fs.value || r.s === fs.value) && (g === null || (r.g !== null && r.g >= g)) && (dm === null || (r.dm !== null && r.dm >= dm)) && (!ff.checked || (r.fcf !== null && r.fcf > 0)));
+    shown.sort((x, y) => { const a = x[sort], b = y[sort]; if (a === null || a === undefined) return 1; if (b === null || b === undefined) return -1; return (typeof a === "string" ? a.localeCompare(b) : a - b) * dir; });
+    setParams({sector: fs.value, g: fg.value, dm: fm.value, fcf: ff.checked ? "1" : "", sort: sort === "g" ? "" : sort, dir: dir === 1 ? "asc" : ""});
+    document.getElementById("count").textContent = `${shown.length} of ${state.screen.length} companies match.`;
+    document.getElementById("screen").innerHTML = `<table><thead><tr>${cols.map(([k, l]) => `<th class="sort" data-k="${k}" tabindex="0"${["t","n","s"].includes(k) ? ' style="text-align:left"' : ""} ${k === sort ? `aria-sort="${dir === 1 ? "ascending" : "descending"}"` : ""}>${l}</th>`).join("")}</tr></thead><tbody>${shown.map(r => `<tr><th><a href="#/${esc(r.t)}">${esc(r.t)}</a></th><td style="text-align:left;white-space:normal">${esc(r.n)}</td><td style="text-align:left">${esc(r.s)}</td>${["end","rev","g","om","dm","fcf"].map(k => `<td>${show(k, r[k])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    document.querySelectorAll("th.sort").forEach(th => {
+      const go = () => { const k = th.dataset.k; if (k === sort) dir = -dir; else { sort = k; dir = ["t","n","s"].includes(k) ? 1 : -1; } draw(); };
+      th.addEventListener("click", go); th.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+    });
+  };
+  [fs, fg, fm, ff].forEach(x => x.addEventListener("input", draw));
+  document.getElementById("csv").addEventListener("click", () => downloadCSV("sp500-screen.csv", [["ticker","company","sector","fiscal_year_end","revenue","revenue_growth","operating_margin","operating_margin_change","free_cash_flow"], ...shown.map(r => [r.t, r.n, r.s, r.end, r.rev, r.g, r.om, r.dm, r.fcf])]));
+  wireCopy();
+  draw();
 }
 
 boot();

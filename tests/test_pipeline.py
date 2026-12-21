@@ -377,6 +377,99 @@ class Pass3(unittest.TestCase):
         self.assertIn("InterestPaidNet", m["interest_coverage"]["src"])
 
 
+class Pass4(unittest.TestCase):
+    """Fixes ported from the reference review: share classes, debt totals, repeated quarters,
+    keeping data when a download fails, and the screener rows."""
+
+    def test_share_classes_are_one_issuer(self):
+        cos = [dict(company(t, "7370", 0.1, "Interactive Media"), cik=cik)
+               for t, cik in [("GOOG", 1), ("GOOGL", 1), ("META", 2), ("MTCH", 3), ("PINS", 4)]]
+        g = analysis.peer_groups(cos)
+        self.assertEqual(g["GOOGL"]["tickers"], ["META", "MTCH", "PINS"])
+        self.assertEqual(g["META"]["tickers"], ["GOOG", "MTCH", "PINS"])  # Alphabet once
+
+    def test_most_complete_debt_total_wins(self):
+        M = 1e6
+        b = Builder().annual("Revenues", [1e9] * 5)
+        for tag, v in [("LongTermDebt", 23 * M), ("LongTermDebtAndCapitalLeaseObligations", 14995 * M),
+                       ("LongTermDebtAndCapitalLeaseObligationsCurrent", 1209 * M),
+                       ("DebtAndCapitalLeaseObligations", 16204 * M)]:
+            b.instant(tag, [v] * 5)
+        d = latest_metrics(b.json())["total_debt"]
+        self.assertEqual(d["v"], 16204 * M)   # Marriott FY2025, not the $23M LongTermDebt line
+        self.assertEqual(d["src"], "us-gaap:DebtAndCapitalLeaseObligations")
+
+    def test_debt_candidates_do_not_double_count(self):
+        def debt(**tags):
+            b = Builder().annual("Revenues", [1e9] * 5)
+            for tag, v in tags.items():
+                b.instant(tag, [v] * 5)
+            return latest_metrics(b.json())["total_debt"]
+        # a combined total already holds short-term borrowings (Linde)
+        self.assertEqual(debt(DebtLongtermAndShorttermCombinedAmount=27, ShortTermBorrowings=4.5, LongTermDebt=22.5)["v"], 27)
+        # a "noncurrent" tag equal to the total including current maturities (Chevron)
+        d = debt(LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities=39.8,
+                 LongTermDebtAndCapitalLeaseObligations=39.8, DebtCurrent=10.9, ShortTermBorrowings=1)
+        self.assertEqual(d["v"], 40.8)
+        # principal amounts lose to a balance-sheet total at least half their size
+        self.assertEqual(debt(LongTermDebt=40, DebtInstrumentCarryingAmount=46)["v"], 40)
+        self.assertEqual(debt(LongTermDebt=0.04, NotesPayable=1.6)["v"], 1.6)
+
+    def test_debt_below_a_year_of_interest_is_rejected(self):
+        b = standard()
+        b.tags["LongTermDebtNoncurrent"]["units"]["USD"] = [fact(1e8, f"{y}-12-31") for y in YEARS]
+        b.tags.pop("LongTermDebtCurrent")
+        m = latest_metrics(b.json())
+        self.assertIsNone(m["total_debt"]["v"])
+        self.assertIn("below one year of interest expense", m["total_debt"]["why"])
+        self.assertEqual(m["total_debt"]["rejected"], 1e8)
+        self.assertIsNone(m["net_debt_to_ebitda"]["v"])
+        # banks pay interest on deposits, so the check does not apply to them
+        self.assertEqual(latest_metrics(b.json(), "6021")["total_debt"]["v"], 1e8)
+
+    def test_quarter_tagged_with_the_full_year_is_derived(self):
+        b = Builder()
+        tag = "RevenueFromContractWithCustomerExcludingAssessedTax"
+        for y in (2024, 2025):
+            b.add(tag, [fact(10, f"{y}-03-31", f"{y}-01-01", "10-Q"), fact(11, f"{y}-06-30", f"{y}-04-01", "10-Q"),
+                        fact(12, f"{y}-09-30", f"{y}-07-01", "10-Q"), fact(50, f"{y}-12-31", f"{y}-01-01", "10-K"),
+                        fact(50, f"{y}-12-31", f"{y}-10-01", "10-K")])   # the 10-K's three-month context repeats the year
+        b.add("EarningsPerShareDiluted", [fact(4.5, "2025-12-31", "2025-01-01", "10-K"),
+                                          fact(4.5, "2025-12-31", "2025-10-01", "10-K")], unit="USD/shares")
+        q = F.extract(b.json())["quarterly"][-1]["metrics"]
+        self.assertEqual(q["revenue"]["v"], 17)
+        self.assertIn("repeats the full year", q["revenue"]["src"])
+        self.assertIsNone(q["eps_diluted"]["v"])
+        self.assertIn("full-year figure", q["eps_diluted"]["why"])
+
+    def test_full_year_lost_behind_a_three_month_context(self):
+        b = Builder()
+        tag = "RevenueFromContractWithCustomerExcludingAssessedTax"
+        b.add(tag, [fact(10, "2025-03-31", "2025-01-01", "10-Q"), fact(11, "2025-06-30", "2025-04-01", "10-Q"),
+                    fact(12, "2025-09-30", "2025-07-01", "10-Q"), fact(33, "2025-09-30", "2025-01-01", "10-Q"),
+                    fact(50, "2025-12-31", "2025-10-01", "10-K")])   # SEC kept only the mis-tagged fact
+        c = F.extract(b.json())
+        self.assertEqual(c["annual"][-1]["metrics"]["revenue"]["v"], 50)
+        self.assertEqual(c["quarterly"][-1]["metrics"]["revenue"]["v"], 17)
+
+    def test_failed_download_keeps_previous_record(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "companies").mkdir()
+            (Path(d) / "companies" / "AAA.json").write_text(json.dumps({"ticker": "AAA", "annual": [{"end": "2025-12-31"}]}))
+            (Path(d) / "companies" / "BBB.json").write_text(json.dumps({"ticker": "BBB", "annual": [], "quarterly": []}))
+            self.assertEqual(build.previous_record(d, "AAA")["ticker"], "AAA")
+            self.assertIsNone(build.previous_record(d, "BBB"))
+            self.assertIsNone(build.previous_record(d, "CCC"))
+
+    def test_screen_row(self):
+        c = F.extract(standard().json())
+        c.update(ticker="X", name="X Co", sector="Tech", gics_industry="Software")
+        r = analysis.screen_row(c)
+        self.assertAlmostEqual(r["g"], 150 / 130 - 1)
+        self.assertAlmostEqual(r["dm"], 33 / 150 - 27 / 130)
+        self.assertGreater(r["fcf"], 0)
+
+
 class Peers(unittest.TestCase):
     def test_sub_industry_then_industry_then_sic(self):
         cs = [company("A", "3674", .1, "Semiconductors", "Semis"), company("B", "3674", .2, "Semiconductors", "Semis"),

@@ -145,6 +145,8 @@ class Facts:
         self.durations = {}   # tag -> {(start, end): val}
         self.instants = {}    # tag -> {end: val}
         self.annual_keys = {}  # tag -> periods filed in an annual report
+        self.issues = {}       # (tag, end) -> reason a value was withheld
+        self.sic = ""
 
     def _load(self, tag):
         if tag in self.durations:
@@ -165,6 +167,8 @@ class Facts:
                 dur[key] = e["val"]
             else:
                 inst[e["end"]] = e["val"]
+        if tag in SCALE_TAGS:
+            restore_lost_year(dur, annual_keys)
         self.durations[tag] = dur
         self.instants[tag] = inst
         self.annual_keys[tag] = annual_keys
@@ -202,14 +206,34 @@ class Facts:
         """Three-month value ending at `end`, as (value, derived_from) or (None, None).
 
         When only year-to-date values are filed (as for cash flows), the quarter is the
-        year-to-date value less the year-to-date value that ended one quarter earlier."""
+        year-to-date value less the year-to-date value that ended one quarter earlier.
+
+        Some 10-Ks tag the full-year amount with a three-month context (L3Harris, NiSource,
+        Tractor Supply). A three-month value equal to the full-year value for the same end is
+        treated as that error: the quarter is derived from the annual value instead, or left
+        "not reported" with the reason in `self.issues` when it cannot be derived (EPS)."""
         self._load(tag)
         periods = self.durations[tag]
-        for (s, e), v in periods.items():
-            if e == end and QUARTER_DAYS[0] <= days(s, e) <= QUARTER_DAYS[1]:
+        direct = next(((s, e) for (s, e) in periods if e == end and QUARTER_DAYS[0] <= days(s, e) <= QUARTER_DAYS[1]), None)
+        if direct:
+            v = periods[direct]
+            year = next((periods[(s, e)] for (s, e) in periods
+                         if e == end and ANNUAL_DAYS[0] <= days(s, e) <= ANNUAL_DAYS[1]), None)
+            if year is None or v != year or v == 0:
                 return v, None
+            got = self._derive_quarter(tag, end) if allow_derived else (None, None)
+            if got[0] is not None and got[0] != 0:
+                return got[0], got[1] + "; the filed three-month figure repeats the full year"
+            if got[0] == 0:
+                return v, None  # the other three quarters really sum to zero
+            self.issues[(tag, end)] = REPEATS_YEAR
+            return None, None
         if not allow_derived:
             return None, None
+        return self._derive_quarter(tag, end)
+
+    def _derive_quarter(self, tag, end):
+        periods = self.durations[tag]
         for (s, e), v in periods.items():
             if e != end or days(s, e) <= QUARTER_DAYS[1]:
                 continue
@@ -247,6 +271,28 @@ class Facts:
                 if QUARTER_DAYS[0] <= days(s, e) <= ANNUAL_DAYS[1]:
                     ends.add(e)
         return thin(sorted(ends), 75)
+
+
+DEBT_BELOW_INTEREST = "failed check (total debt is below one year of interest expense, so a debt line is probably missing; check the balance sheet)"
+def restore_lost_year(dur, annual_keys):
+    """A 10-K that tags the full-year amount with a three-month context can leave companyfacts
+    with no full-year fact at all, because the SEC keeps one fact per calendar frame (L3Harris
+    revenue and cost of sales for fiscal 2025). When a 10-K three-month value is at least 1.2
+    times the nine-month value that ends the day before (days() counts both ends), it is the full year: it is restored as
+    the annual value, and the quarter is then derived as annual less nine months."""
+    for (s, e), v in list(dur.items()):
+        if (s, e) not in annual_keys or not QUARTER_DAYS[0] <= days(s, e) <= QUARTER_DAYS[1]:
+            continue
+        if any(e2 == e and ANNUAL_DAYS[0] <= days(s2, e2) <= ANNUAL_DAYS[1] for (s2, e2) in dur):
+            continue
+        for (s9, e9), v9 in list(dur.items()):
+            if days(e9, s) == 2 and 235 <= days(s9, e9) <= 300 and v9 > 0 and v >= 1.2 * v9:
+                dur[(s9, e)] = v
+                annual_keys.add((s9, e))
+                break
+
+
+REPEATS_YEAR = "not reported (the filing tags the full-year figure as this quarter, and the quarter cannot be derived)"
 
 
 def thin(ends, gap):
@@ -357,26 +403,7 @@ def balances(facts, end):
     """Balance-sheet values at `end`. Returns name -> (value, src)."""
     get = lambda tag: (facts.instant(tag, end), None)
     out = {"cash": pick(facts, ["cash"], get), "equity": pick(facts, ["equity"], get)}
-    lt, lt_src = pick(facts, ["lt_debt_total"], get)
-    includes_short = lt_src == tag_src("DebtLongtermAndShorttermCombinedAmount")
-    if lt is None:
-        nc, nc_src = pick(facts, ["lt_debt_noncurrent"], get)
-        cur, cur_src = pick(facts, ["lt_debt_current"], get)
-        if nc is not None:
-            lt = nc + (cur or 0)
-            lt_src = nc_src + (f" + {cur_src}" if cur is not None else " (no current portion reported)")
-        elif cur is not None:
-            lt, lt_src = cur, cur_src
-        # DebtCurrent already includes short-term borrowings and commercial paper.
-        includes_short = includes_short or (cur is not None and cur_src == tag_src("DebtCurrent"))
-    if lt is None:
-        lt, lt_src = other_debt(get)
-    st, st_src = (None, None) if includes_short else pick(facts, ["st_debt"], get)
-    if lt is None and st is None:
-        out["total_debt"] = (None, None)
-    else:
-        parts = [s for s in (lt_src, st_src) if s]
-        out["total_debt"] = ((lt or 0) + (st or 0), " + ".join(parts))
+    out["total_debt"] = total_debt(get)
     out["finance_debt"], out["debt_parts"] = 0, None
     o = facts.debt_override.get(end)
     if o:
@@ -385,17 +412,89 @@ def balances(facts, end):
     return out
 
 
+# Current portions that match each noncurrent tag's scope.
+DEBT_PAIRS = {
+    "LongTermDebtNoncurrent": "LongTermDebtCurrent",
+    "LongTermDebtAndCapitalLeaseObligations": "LongTermDebtAndCapitalLeaseObligationsCurrent",
+    "LongTermDebtAndFinanceLeaseObligationsNoncurrent": "LongTermDebtAndFinanceLeaseObligationsCurrent",
+}
+# Totals that already include short-term borrowings.
+ALL_DEBT_TOTALS = ["DebtLongtermAndShorttermCombinedAmount", "DebtAndCapitalLeaseObligations"]
+
+
+# Instrument-level tags: often the principal (face) amount rather than the carrying value, so
+# they are used only when no balance-sheet total is at least half as large (PulteGroup, Host).
+SECONDARY_DEBT = ("DebtInstrumentCarryingAmount", "NotesPayable")
+
+
+def debt_candidates(get):
+    """Every way the filing's tags add up to total debt, each internally free of double counting,
+    as (primary, secondary) lists."""
+    val = lambda tag: get(tag)[0]
+    close = lambda a, b: abs(a - b) <= 0.001 * max(abs(a), abs(b), 1)
+    st = next(([(t, val(t))] for t in TAGS["st_debt"] if val(t) is not None), [])
+    # Totals that already include short-term borrowings stand alone.
+    primary = [[(t, val(t))] for t in ALL_DEBT_TOTALS if val(t) is not None]
+    secondary = []
+    for t in TAGS["lt_debt_total"]:
+        if val(t) is None or t in ALL_DEBT_TOTALS:
+            continue
+        (secondary if t in SECONDARY_DEBT else primary).append([(t, val(t))] + st)
+    totals = [val(t) for t in TAGS["lt_debt_total"] if val(t) is not None and t not in SECONDARY_DEBT]
+    for nc in TAGS["lt_debt_noncurrent"]:
+        if val(nc) is None:
+            continue
+        cur = next((t for t in (DEBT_PAIRS.get(nc), "DebtCurrent", *TAGS["lt_debt_current"])
+                    if t and val(t) is not None), None)
+        if cur and val(cur) and any(close(val(nc), x) for x in totals):
+            continue   # the "noncurrent" tag carries the total including current maturities (Chevron)
+        if cur == "DebtCurrent":   # DebtCurrent already includes short-term borrowings
+            primary.append([(nc, val(nc)), (cur, val(cur))])
+        else:
+            primary.append([(nc, val(nc))] + ([(cur, val(cur))] if cur else []) + st)
+    if not any(val(nc) is not None for nc in TAGS["lt_debt_noncurrent"]):
+        cur = next((t for t in TAGS["lt_debt_current"] if val(t) is not None), None)
+        if cur:   # only a current portion is tagged
+            primary.append([(cur, val(cur))] + ([] if cur == "DebtCurrent" else st))
+    other = other_debt(get)
+    if other:
+        primary.append(other + st)
+    if not primary and not secondary and st:
+        primary.append(st)
+    return primary, secondary
+
+
+def total_debt(get):
+    """The most complete total among the candidates: a small instrument line (Marriott's
+    LongTermDebt of $23M) never wins over a fuller balance-sheet total."""
+    primary, secondary = debt_candidates(get)
+    size = lambda parts: sum(v for _, v in parts)
+    best = max(primary, key=size) if primary else None  # first of equal totals wins
+    alt = max(secondary, key=size) if secondary else None
+    if alt and (best is None or size(best) < 0.5 * size(alt)):
+        best = alt
+    if best is None:
+        return None, None
+    src = " + ".join(tag_src(t) for t, _ in best)
+    if len(best) == 1 and best[0][0] in TAGS["lt_debt_noncurrent"]:
+        src += " (no current portion reported)"
+    return size(best), src
+
+
 def other_debt(get):
     """Debt filed under instrument tags instead of a long-term debt total: convertible notes,
     or senior notes, unsecured and secured debt, lines of credit and subordinated debt (common
     for REITs and insurers). Senior notes count separately only when they exceed unsecured debt,
     which otherwise already contains them."""
     val = lambda tag: get(tag)[0]
-    conv = [(t, val(t)) for t in ("ConvertibleDebtNoncurrent", "ConvertibleDebtCurrent",
-                                  "ConvertibleNotesPayable", "ConvertibleNotesPayableCurrent")]
-    conv = [(t, v) for t, v in conv if v is not None]
+    # Convertible notes: a total, or noncurrent plus current halves, whichever is larger.
+    first = lambda tags: next(((t, val(t)) for t in tags if val(t) is not None), None)
+    halves = [x for x in (first(("ConvertibleDebtNoncurrent", "ConvertibleLongTermNotesPayable")),
+                          first(("ConvertibleDebtCurrent", "ConvertibleNotesPayableCurrent"))) if x]
+    total = first(("ConvertibleNotesPayable",))
+    conv = [total] if total and total[1] >= sum(v for _, v in halves) else halves
     if conv:
-        return sum(v for _, v in conv), " + ".join(tag_src(t) for t, _ in conv)
+        return conv
     senior, unsecured = val("SeniorNotes"), val("UnsecuredDebt")
     parts = []
     if unsecured is not None:
@@ -408,8 +507,8 @@ def other_debt(get):
         for t in ("SecuredDebt", "LineOfCredit", "SubordinatedDebt"):
             if val(t) is not None:
                 parts.append((t, val(t)))
-        return sum(v for _, v in parts), " + ".join(tag_src(t) for t, _ in parts)
-    return None, None
+        return parts
+    return []
 
 
 def ratio(a, b):
@@ -462,6 +561,14 @@ def build_period(facts, end, fl, ep, bal, prev_bal, ttm):
         m["total_debt"] = missing(debt_reason(facts))
     if m["interest_expense"]["v"] is None:
         m["interest_expense"] = missing(interest_reason(facts, end))
+    year_int = ttm.get("interest_expense")
+    # A reported zero stands (the company may have repaid its debt during the year).
+    if (bal["total_debt"][0] and year_int and bal["total_debt"][0] < year_int
+            and facts.sic[:2] not in ("60", "61", "62")):
+        # Debt smaller than a year of interest on it means a debt line is missing.
+        m["total_debt"] = missing(DEBT_BELOW_INTEREST, bal["total_debt"][1])
+        m["total_debt"]["rejected"] = bal["total_debt"][0]
+        bal = dict(bal, total_debt=(None, None))
     debt, cash = bal["total_debt"][0], bal["cash"][0]
     finance = bal.get("finance_debt", 0)
     if bal.get("debt_parts"):
@@ -588,6 +695,31 @@ def not_meaningful(sic):
     return (), ""
 
 
+# Revenue and cost tags, the only ones where a quarter larger than the nine months before it
+# cannot be a real quarter (see restore_lost_year).
+SCALE_TAGS = set()  # filled below, once TAGS is complete
+
+# Tag groups behind each metric, to carry a withheld quarter's reason to the cells it empties.
+METRIC_GROUPS = {
+    "revenue": ("revenue_total", "revenue_fallback"), "gross_margin": ("cost_of_revenue", "gross_profit"),
+    "operating_margin": ("operating_income",), "net_income": ("net_income",), "eps_diluted": ("eps_diluted",),
+    "ocf": ("ocf",), "capex": ("capex",), "fcf": ("ocf", "capex"), "interest_expense": ("interest_expense",),
+}
+
+
+SCALE_TAGS.update(t for g in ("revenue_total", "revenue_fallback", "cost_of_revenue") for t in TAGS[g])
+
+
+def flag_repeats(facts, end, m):
+    bad = {tag for (tag, e) in facts.issues if e == end}
+    if not bad:
+        return
+    for k, groups in METRIC_GROUPS.items():
+        cell = m.get(k)
+        if cell and cell.get("v") is None and any(t in bad for g in groups for t in TAGS.get(g, [])):
+            m[k] = missing(REPEATS_YEAR)
+
+
 TTM_KEYS = ("operating_income", "d_and_a", "interest_expense", "income_tax", "pretax_income", "interest_paid")
 
 
@@ -597,6 +729,7 @@ def extract(companyfacts, sic="", debt_override=None):
     `debt_override` maps period ends to total debt built from company-specific tags
     (see overrides.py); it replaces the standard debt tags for those periods."""
     facts = Facts(companyfacts, debt_override)
+    facts.sic = str(sic or "")
     annual_ends = facts.annual_ends(SPINE_TAGS)
     annual = []
     prev_bal = None
@@ -626,7 +759,9 @@ def extract(companyfacts, sic="", debt_override=None):
         for k in TTM_KEYS:
             ttm[k] = sum4([f[k][0] for f in q_flows[-4:]]) if consecutive else None
         prev = q_bal[-5] if n >= 5 and 330 <= days(q_ends[n - 5], end) <= 400 else None
-        quarterly.append({"end": end, "metrics": build_period(facts, end, fl, ep, bal, prev, ttm)})
+        m = build_period(facts, end, fl, ep, bal, prev, ttm)
+        flag_repeats(facts, end, m)
+        quarterly.append({"end": end, "metrics": m})
     quarterly = quarterly[-QUARTERS:]
     skip, why = not_meaningful(str(sic or ""))
     for row in annual + quarterly:

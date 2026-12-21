@@ -1,4 +1,5 @@
 """Peer groups by SIC code, peer medians and ranks, rule-based research notes and data coverage."""
+from datetime import date
 from statistics import median
 
 from facts import METRICS, METRIC_KEYS, MONTHS
@@ -40,6 +41,12 @@ def peer_groups(companies):
     group falls back to the GICS industry, then to the SIC code (4, 3 and 2 digits). If no
     grouping reaches three peers, the largest one is used, the earliest on a tie. The company
     itself is never its own peer. `tried` lists each grouping looked at, with its peer count."""
+    # One ticker per issuer: share classes (GOOG/GOOGL, FOX/FOXA, NWS/NWSA) share a CIK, are never
+    # each other's peers, and count once, as the alphabetically first ticker, in other groups.
+    issuer = lambda c: c.get("cik") or c["ticker"]
+    first = {}
+    for c in sorted(companies, key=lambda c: c["ticker"]):
+        first.setdefault(issuer(c), c["ticker"])
     out = {}
     for c in companies:
         tried, best = [], None
@@ -47,7 +54,8 @@ def peer_groups(companies):
             key = key_of(c)
             if not key:
                 continue
-            tickers = sorted(o["ticker"] for o in companies if o["ticker"] != c["ticker"] and key_of(o) == key)
+            tickers = sorted(o["ticker"] for o in companies if issuer(o) != issuer(c)
+                             and first[issuer(o)] == o["ticker"] and key_of(o) == key)
             group = {"basis": basis, "label": label, "name": group_name(basis, key), "tickers": tickers}
             tried.append({"label": label, "name": group["name"], "peers": len(tickers)})
             if best is None or len(tickers) > len(best["tickers"]):
@@ -375,3 +383,29 @@ def coverage(companies):
         "failed_checks": fails,
         "metrics": per,
     }
+
+
+def screen_row(c):
+    """Latest fiscal year against the one before, for the screener (site/data/screen.json).
+    Growth and margin change need two fiscal years 330-400 days apart; otherwise they are None."""
+    rows = c.get("annual") or []
+    last = rows[-1] if rows else None
+    prev = rows[-2] if len(rows) > 1 and 330 <= _days(rows[-2]["end"], rows[-1]["end"]) <= 400 else None
+    v = lambda row, k: (row or {}).get("metrics", {}).get(k, {}).get("v")
+    rev, rev0 = v(last, "revenue"), v(prev, "revenue")
+    om, om0 = v(last, "operating_margin"), v(prev, "operating_margin")
+    fcf = v(last, "fcf")
+    return {
+        "t": c["ticker"], "n": c["name"], "s": c.get("sector", ""), "i": c.get("gics_industry", ""),
+        "end": last["end"] if last else None,
+        "rev": rev,
+        "g": (rev / rev0 - 1) if rev is not None and rev0 and rev0 > 0 else None,
+        "om": om,
+        "dm": (om - om0) if om is not None and om0 is not None else None,
+        "fcf": fcf,
+        "nd": v(last, "net_debt_to_ebitda"),
+    }
+
+
+def _days(a, b):
+    return (date.fromisoformat(b) - date.fromisoformat(a)).days

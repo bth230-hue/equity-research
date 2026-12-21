@@ -59,13 +59,13 @@
    "share": 0.3
   }
  },
- "complete": 260,
- "complete_share": 0.5168986083499006,
+ "complete": 261,
+ "complete_share": 0.5188866799204771,
  "non_financial": 406,
- "non_financial_complete": 254,
- "non_financial_complete_share": 0.625615763546798,
+ "non_financial_complete": 255,
+ "non_financial_complete_share": 0.6280788177339901,
  "with_annual_data": 501,
- "failed_checks": 40,
+ "failed_checks": 51,
  "metrics": {
   "revenue": {
    "label": "Revenue",
@@ -125,10 +125,10 @@
   },
   "total_debt": {
    "label": "Total debt",
-   "count": 476,
-   "share": 0.9463220675944334,
+   "count": 477,
+   "share": 0.94831013916501,
    "applies": 501,
-   "share_where_applies": 0.9500998003992016
+   "share_where_applies": 0.9520958083832335
   },
   "cash": {
    "label": "Cash and equivalents",
@@ -146,17 +146,17 @@
   },
   "roic": {
    "label": "ROIC",
-   "count": 418,
-   "share": 0.831013916500994,
-   "applies": 454,
-   "share_where_applies": 0.920704845814978
+   "count": 421,
+   "share": 0.8369781312127237,
+   "applies": 456,
+   "share_where_applies": 0.9232456140350878
   },
   "net_debt_to_ebitda": {
    "label": "Net debt / EBITDA",
-   "count": 411,
-   "share": 0.8170974155069582,
+   "count": 412,
+   "share": 0.8190854870775348,
    "applies": 453,
-   "share_where_applies": 0.9072847682119205
+   "share_where_applies": 0.9094922737306843
   },
   "interest_coverage": {
    "label": "Interest coverage",
@@ -187,8 +187,9 @@
   "V (Class A)"
  ],
  "unmapped_sub_industries": [],
- "built": "2026-12-20T23:49:25Z",
+ "built": "2026-12-21T00:04:25Z",
  "errors": [],
+ "kept_previous": [],
  "metric_list": [
   {
    "key": "revenue",
