@@ -458,6 +458,11 @@ class Pass4(unittest.TestCase):
         # a smaller "combined" total that leaves out short-term borrowings (Walmart) loses
         self.assertAlmostEqual(debt(DebtLongtermAndShorttermCombinedAmount=38.2, LongTermDebtNoncurrent=34.6,
                                     LongTermDebtCurrent=3.5, ShortTermBorrowings=6.6)["v"], 44.7)
+        # a total below the biggest single line (Super Micro's convertible notes) loses
+        self.assertEqual(debt(DebtLongtermAndShorttermCombinedAmount=3977, ConvertibleLongTermNotesPayable=4669)["v"], 4669)
+        # instrument-level face amounts do not trigger that guard (Host's DebtInstrumentCarryingAmount)
+        self.assertEqual(debt(DebtAndCapitalLeaseObligations=5077, SeniorNotes=3986, LineOfCredit=996,
+                              DebtInstrumentCarryingAmount=5144)["v"], 5077)
         # a total equal to one component (Constellation's noncurrent debt) loses
         self.assertAlmostEqual(debt(DebtAndCapitalLeaseObligations=7.384, LongTermDebtNoncurrent=7.384,
                                     LongTermDebtCurrent=1.028)["v"], 8.412)

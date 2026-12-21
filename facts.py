@@ -719,7 +719,11 @@ def pick_debt(primary, secondary, short_term=0):
         # that component alone.
         one_part = smaller and any(t not in ALL_DEBT_TOTALS and abs(v - size) <= 0.001 * max(size, 1)
                                    for c in primary + secondary for t, v in c)
-        if size >= REPORTED_TOTAL_SHARE * debt_size(best) and not one_part and not (short_term and smaller):
+        # Never below the biggest single debt line on the same date (Super Micro's convertible
+        # notes). Instrument-level lines (often face amounts, such as Host's
+        # DebtInstrumentCarryingAmount) are left out of this guard.
+        biggest = max((v for c in primary for t, v in c if t not in ALL_DEBT_TOTALS and v is not None), default=0)
+        if size >= biggest and size >= REPORTED_TOTAL_SHARE * debt_size(best) and not one_part and not (short_term and smaller):
             best = line
     alt = max(secondary, key=debt_size) if secondary else None
     if alt and (best is None or debt_size(best) < 0.5 * debt_size(alt)):
