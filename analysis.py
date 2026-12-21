@@ -1,6 +1,8 @@
 """Peer groups by SIC code, peer medians and ranks, rule-based research notes and data coverage."""
 from datetime import date
 from statistics import median
+from pathlib import Path
+import json
 
 from facts import METRICS, METRIC_KEYS, MONTHS
 
@@ -311,23 +313,33 @@ def applies(cell):
     return not (why.startswith("not meaningful") or why.startswith(NOT_STANDARD))
 
 
-GROSS_MARGIN_MIN_COMPANIES = 5   # smaller GICS industries use their sector's share
-REAL_ESTATE_SERVICES = "Real Estate Management & Development"
+GROSS_MARGIN_LIST = Path(__file__).resolve().parent / "gross_margin_not_standard.json"
 
 
-def is_reit(c):
-    """Real Estate sector companies other than real estate services (CBRE, CoStar)."""
-    return c.get("sector") == "Real Estate" and c.get("gics_industry") != REAL_ESTATE_SERVICES
+def gross_margin_groups(path=GROSS_MARGIN_LIST):
+    return json.loads(Path(path).read_text(encoding="utf-8"))["groups"]
 
 
-def mark_gross_margin_not_standard(companies):
+def not_standard_group(c, groups):
+    """The listed group (with its reason) that covers this company, or None."""
+    for g in groups:
+        if g.get("sector") and c.get("sector") == g["sector"] and c.get("gics_industry") not in g.get("except_industries", []):
+            return g
+        if c.get("gics_industry") in g.get("industries", []) or c.get("industry") in g.get("sub_industries", []):
+            return g
+    return None
+
+
+def mark_gross_margin_not_standard(companies, groups=None):
     """Gross margin reads "not standard for this industry":
 
-    - for every REIT, reported or not, since REITs are analysed on NOI and FFO; and
-    - where fewer than 25% of a GICS industry's companies report a gross margin (cost of
-      revenue) for their latest fiscal year. Only industries with at least 5 S&P 500
-      companies are judged on their own; smaller ones take their sector's share.
-    Returns {group: share reporting} for the groups marked (REITs as "REITs (all)")."""
+    - for every company in an industry listed in gross_margin_not_standard.json, reported or
+      not, with the listed reason stored on the company (`gross_margin_reason`); and
+    - elsewhere, where fewer than 25% of a GICS industry's own companies report a gross margin
+      (cost of revenue) for their latest fiscal year; then only missing values are marked.
+    Returns {group or industry: share of its companies reporting}."""
+    groups = gross_margin_groups() if groups is None else groups
+
     def share(members):
         cells = [c["annual"][-1]["metrics"]["gross_margin"] for c in members]
         eligible = [x for x in cells if not str(x.get("why", "")).startswith("not meaningful")]
@@ -337,39 +349,34 @@ def mark_gross_margin_not_standard(companies):
         for row in (c.get("annual") or []) + (c.get("quarterly") or []):
             for key in ("gross_margin", "gross_profit"):
                 cell = row["metrics"].get(key)
-                if cell is None:
+                if cell is None or str(cell.get("why", "")).startswith("not meaningful"):
                     continue
                 if replace_values or (cell.get("v") is None and str(cell.get("why", "")).startswith("not reported")):
                     row["metrics"][key] = {"v": None, "why": NOT_STANDARD}
 
     with_data = [c for c in companies if c.get("annual")]
-    by_industry, by_sector = {}, {}
+    marked, listed, by_industry = {}, {}, {}
     for c in with_data:
-        if c.get("gics_industry"):
+        g = not_standard_group(c, groups)
+        if g:
+            listed.setdefault(g["name"], []).append(c)
+            c["gross_margin_reason"] = g["reason"]
+        elif c.get("gics_industry"):
             by_industry.setdefault(c["gics_industry"], []).append(c)
-        if c.get("sector"):
-            by_sector.setdefault(c["sector"], []).append(c)
-    marked = {}
-    sector_share = {name: share(members) for name, members in by_sector.items()}  # before REITs are marked
-    reits = [c for c in with_data if is_reit(c)]
-    if reits:
-        marked["REITs (all)"] = share(reits)
-        for c in reits:
+    for name, members in listed.items():
+        marked[name + " (listed)"] = share(members)
+        for c in members:
             mark(c, True)
     for industry, members in by_industry.items():
-        members = [c for c in members if not is_reit(c)]
-        if not members:
-            continue
-        if len(by_industry[industry]) >= GROSS_MARGIN_MIN_COMPANIES:
-            sh, basis = share(members), industry
-        else:
-            sector = members[0].get("sector")
-            sh, basis = sector_share.get(sector), f"{industry} (sector: {sector})"
+        sh = share(members)
         if sh is None or sh >= GROSS_MARGIN_MIN_SHARE:
             continue
-        marked[basis] = sh
+        marked[industry] = sh
         for c in members:
             mark(c, False)
+            if c["annual"][-1]["metrics"]["gross_margin"].get("why") == NOT_STANDARD:
+                c["gross_margin_reason"] = (f"Fewer than a quarter of S&P 500 companies in {industry} "
+                                        "report cost of revenue.")
     return marked
 
 

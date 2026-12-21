@@ -1,12 +1,12 @@
 {
  "companies": 503,
- "complete_for_industry": 326,
- "complete_for_industry_share": 0.6481113320079522,
+ "complete_for_industry": 358,
+ "complete_for_industry_share": 0.7117296222664016,
  "by_sector": {
   "Communication Services": {
    "companies": 22,
-   "complete": 6,
-   "share": 0.2727272727272727
+   "complete": 9,
+   "share": 0.4090909090909091
   },
   "Consumer Discretionary": {
    "companies": 48,
@@ -20,8 +20,8 @@
   },
   "Energy": {
    "companies": 21,
-   "complete": 6,
-   "share": 0.2857142857142857
+   "complete": 14,
+   "share": 0.6666666666666666
   },
   "Financials": {
    "companies": 77,
@@ -35,8 +35,8 @@
   },
   "Industrials": {
    "companies": 83,
-   "complete": 58,
-   "share": 0.6987951807228916
+   "complete": 63,
+   "share": 0.7590361445783133
   },
   "Information Technology": {
    "companies": 76,
@@ -55,15 +55,15 @@
   },
   "Utilities": {
    "companies": 30,
-   "complete": 7,
-   "share": 0.23333333333333334
+   "complete": 23,
+   "share": 0.7666666666666667
   }
  },
- "complete": 255,
- "complete_share": 0.5069582504970179,
+ "complete": 246,
+ "complete_share": 0.48906560636182905,
  "non_financial": 406,
- "non_financial_complete": 255,
- "non_financial_complete_share": 0.6280788177339901,
+ "non_financial_complete": 246,
+ "non_financial_complete_share": 0.6059113300492611,
  "with_annual_data": 501,
  "failed_checks": 32,
  "metrics": {
@@ -76,10 +76,10 @@
   },
   "gross_margin": {
    "label": "Gross margin",
-   "count": 301,
-   "share": 0.5984095427435387,
-   "applies": 398,
-   "share_where_applies": 0.7562814070351759
+   "count": 289,
+   "share": 0.5745526838966203,
+   "applies": 343,
+   "share_where_applies": 0.8425655976676385
   },
   "operating_margin": {
    "label": "Operating margin",
@@ -455,8 +455,14 @@
   }
  ],
  "gross_margin_not_standard": {
-  "Ground Transportation": 0.143,
-  "REITs (all)": 0.393
+  "Air freight and logistics (listed)": 0.0,
+  "Airlines (listed)": 0.0,
+  "Energy equipment and services (listed)": 0.0,
+  "Ground transportation (listed)": 0.143,
+  "Oil and gas producers (listed)": 0.273,
+  "REITs (listed)": 0.393,
+  "Telecom services (listed)": 0.25,
+  "Utilities (listed)": 0.241
  },
  "class_eps": [
   "BKR (Class A)",
@@ -467,7 +473,7 @@
   "V (Class A)"
  ],
  "unmapped_sub_industries": [],
- "built": "2026-12-21T01:13:08Z",
+ "built": "2026-12-21T01:18:36Z",
  "errors": [],
  "kept_previous": [],
  "metric_list": [

@@ -21,6 +21,7 @@ on:
       - overrides.py
       - debt_overrides.json
       - gics.json
+      - gross_margin_not_standard.json
       - tests/**
       - .github/workflows/refresh.yml
 concurrency:

@@ -1,0 +1,21 @@
+{
+  "_note": "Industries where gross margin is not standard practice. Every company matched shows gross margin as \"not standard for this industry\" (even if a cost-of-revenue tag exists), with the reason on its page, and it does not count against completeness. Match on GICS sector (excluding listed industries), GICS industry or GICS sub-industry. Industries not listed use the 25% rule on their own companies (analysis.mark_gross_margin_not_standard).",
+  "groups": [
+    {"name": "REITs", "sector": "Real Estate", "except_industries": ["Real Estate Management & Development"],
+     "reason": "REITs are analysed on net operating income and funds from operations, not gross margin."},
+    {"name": "Utilities", "industries": ["Electric Utilities", "Gas Utilities", "Water Utilities", "Multi-Utilities"],
+     "reason": "Regulated utilities report fuel and operating costs, not cost of goods sold; returns are set on the rate base."},
+    {"name": "Airlines", "industries": ["Passenger Airlines"],
+     "reason": "Airlines report operating expenses by type (fuel, labor) and are analysed on unit revenue and cost per seat mile."},
+    {"name": "Air freight and logistics", "industries": ["Air Freight & Logistics"],
+     "reason": "Parcel and freight carriers report operating expenses by type rather than a cost of revenue line."},
+    {"name": "Ground transportation", "industries": ["Ground Transportation"],
+     "reason": "Railroads and truckers are analysed on operating ratio, not gross margin."},
+    {"name": "Telecom services", "industries": ["Diversified Telecommunication Services", "Wireless Telecommunication Services"],
+     "reason": "Telecom carriers report service and equipment costs by type and are analysed on EBITDA margin."},
+    {"name": "Energy equipment and services", "industries": ["Energy Equipment & Services"],
+     "reason": "Oilfield service companies report cost of services by segment and are analysed on operating and EBITDA margins."},
+    {"name": "Oil and gas producers", "sub_industries": ["Oil & Gas Exploration & Production", "Integrated Oil & Gas"],
+     "reason": "Producers are analysed on per-barrel costs, cash margins and EBITDAX, not gross margin."}
+  ]
+}
