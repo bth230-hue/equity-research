@@ -261,14 +261,23 @@ def finish(companies):
             "rows": rows,
         }
         c["notes"] = analysis.all_notes(c, rows, g)
+        c["flags"] = analysis.financial_flags(c)
     outliers = []
     for c in companies:
         c["quarter_outliers"] = analysis.quarter_outliers(c)
         outliers += c["quarter_outliers"]
     summary = analysis.coverage(companies)
     summary["quarter_outliers"] = outliers
+    summary["recent_releases"] = recent_releases(companies)
     summary["gross_margin_not_standard"] = {k: round(v, 3) for k, v in sorted(not_standard.items())}
     return summary
+
+
+def recent_releases(companies, n=12):
+    """The latest earnings releases (8-K Item 2.02) across the index, newest first."""
+    rows = [{"t": c["ticker"], "n": c["name"], "filed": f["filed"], "url": f["url"]}
+            for c in companies for f in c.get("filings") or [] if f["form"].startswith("8-K Item 2.02")]
+    return sorted(rows, key=lambda r: (r["filed"], r["t"]), reverse=True)[:n]
 
 
 def previous_record(out, ticker):
@@ -301,7 +310,8 @@ def write(companies, summary, out=OUT):
     (tmp / "index.json").write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
     screen = [analysis.screen_row(c) for c in sorted(companies, key=lambda c: c["ticker"])]
     (tmp / "screen.json").write_text(json.dumps(screen, separators=(",", ":")), encoding="utf-8")
-    meta = {"metric_list": [{"key": k, "label": l, "kind": kind, **({"hint": F.METRIC_HINTS[k]} if k in F.METRIC_HINTS else {})}
+    meta = {"metric_list": [{"key": k, "label": l, "kind": kind, **({"hint": F.METRIC_HINTS[k]} if k in F.METRIC_HINTS else {}),
+                             **({"ttm": True} if k in F.TTM_METRICS else {}), **({"core": True} if k in F.CORE_KEYS else {})}
                             for k, l, kind in F.METRICS]}
     (tmp / "summary.json").write_text(json.dumps({**summary, **meta}, indent=1), encoding="utf-8")
     if out.exists():

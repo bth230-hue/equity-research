@@ -73,7 +73,7 @@
  "non_financial_complete": 247,
  "non_financial_complete_share": 0.6083743842364532,
  "with_annual_data": 501,
- "failed_checks": 31,
+ "failed_checks": 37,
  "metrics": {
   "revenue": {
    "label": "Revenue",
@@ -81,6 +81,20 @@
    "share": 0.9920477137176938,
    "applies": 501,
    "share_where_applies": 0.9960079840319361
+  },
+  "revenue_growth": {
+   "label": "Revenue growth YoY",
+   "count": 499,
+   "share": 0.9920477137176938,
+   "applies": 501,
+   "share_where_applies": 0.9960079840319361
+  },
+  "revenue_cagr_3y": {
+   "label": "3-year revenue CAGR",
+   "count": 496,
+   "share": 0.9860834990059643,
+   "applies": 501,
+   "share_where_applies": 0.9900199600798403
   },
   "gross_margin": {
    "label": "Gross margin",
@@ -96,6 +110,20 @@
    "applies": 461,
    "share_where_applies": 0.9631236442516269
   },
+  "ebitda_margin": {
+   "label": "EBITDA margin",
+   "count": 437,
+   "share": 0.8687872763419483,
+   "applies": 461,
+   "share_where_applies": 0.9479392624728851
+  },
+  "net_margin": {
+   "label": "Net margin",
+   "count": 499,
+   "share": 0.9920477137176938,
+   "applies": 501,
+   "share_where_applies": 0.9960079840319361
+  },
   "net_income": {
    "label": "Net income",
    "count": 501,
@@ -109,6 +137,13 @@
    "share": 0.9900596421471173,
    "applies": 501,
    "share_where_applies": 0.9940119760479041
+  },
+  "share_change": {
+   "label": "Diluted share count change YoY",
+   "count": 485,
+   "share": 0.9642147117296223,
+   "applies": 501,
+   "share_where_applies": 0.9680638722554891
   },
   "ocf": {
    "label": "Operating cash flow",
@@ -124,12 +159,26 @@
    "applies": 501,
    "share_where_applies": 0.9141716566866267
   },
+  "capex_to_revenue": {
+   "label": "Capex / revenue",
+   "count": 432,
+   "share": 0.8588469184890656,
+   "applies": 461,
+   "share_where_applies": 0.9370932754880694
+  },
   "fcf": {
    "label": "Free cash flow",
    "count": 458,
    "share": 0.9105367793240556,
    "applies": 501,
    "share_where_applies": 0.9141716566866267
+  },
+  "fcf_margin": {
+   "label": "FCF margin",
+   "count": 432,
+   "share": 0.8588469184890656,
+   "applies": 461,
+   "share_where_applies": 0.9370932754880694
   },
   "total_debt": {
    "label": "Total debt",
@@ -462,6 +511,80 @@
    "src": "us-gaap:Revenues"
   }
  ],
+ "recent_releases": [
+  {
+   "t": "DRI",
+   "n": "Darden Restaurants",
+   "filed": "2026-12-18",
+   "url": "https://www.sec.gov/Archives/edgar/data/940944/000094094426000079/dri-20261218.htm"
+  },
+  {
+   "t": "CCL",
+   "n": "Carnival Corporation",
+   "filed": "2026-12-18",
+   "url": "https://www.sec.gov/Archives/edgar/data/815097/000081509726000121/ccl-20261218.htm"
+  },
+  {
+   "t": "NKE",
+   "n": "Nike, Inc.",
+   "filed": "2026-12-17",
+   "url": "https://www.sec.gov/Archives/edgar/data/320187/000032018726000222/nke-20261217.htm"
+  },
+  {
+   "t": "MU",
+   "n": "Micron Technology",
+   "filed": "2026-12-17",
+   "url": "https://www.sec.gov/Archives/edgar/data/723125/000072312526000042/mu-20261217.htm"
+  },
+  {
+   "t": "GIS",
+   "n": "General Mills",
+   "filed": "2026-12-17",
+   "url": "https://www.sec.gov/Archives/edgar/data/40704/000162828026079908/gis-20261217.htm"
+  },
+  {
+   "t": "FDS",
+   "n": "FactSet",
+   "filed": "2026-12-17",
+   "url": "https://www.sec.gov/Archives/edgar/data/1013237/000162828026079909/fds-20261216.htm"
+  },
+  {
+   "t": "CTAS",
+   "n": "Cintas",
+   "filed": "2026-12-17",
+   "url": "https://www.sec.gov/Archives/edgar/data/723254/000072325426000052/ctas-20261217.htm"
+  },
+  {
+   "t": "ACN",
+   "n": "Accenture",
+   "filed": "2026-12-17",
+   "url": "https://www.sec.gov/Archives/edgar/data/1467373/000146737326000056/acn-20261217.htm"
+  },
+  {
+   "t": "LEN",
+   "n": "Lennar",
+   "filed": "2026-12-16",
+   "url": "https://www.sec.gov/Archives/edgar/data/920760/000162828026079770/len-20261216.htm"
+  },
+  {
+   "t": "JBL",
+   "n": "Jabil",
+   "filed": "2026-12-16",
+   "url": "https://www.sec.gov/Archives/edgar/data/898293/000162828026079456/jbl-20261216.htm"
+  },
+  {
+   "t": "NDSN",
+   "n": "Nordson Corporation",
+   "filed": "2026-12-15",
+   "url": "https://www.sec.gov/Archives/edgar/data/72331/000007233126000085/ndsn-20261215.htm"
+  },
+  {
+   "t": "ORCL",
+   "n": "Oracle Corporation",
+   "filed": "2026-12-14",
+   "url": "https://www.sec.gov/Archives/edgar/data/1341439/000119312526495937/orcl-20261214.htm"
+  }
+ ],
  "gross_margin_not_standard": {
   "Air freight and logistics (listed)": 0.0,
   "Airlines (listed)": 0.0,
@@ -481,80 +604,135 @@
   "V (Class A)"
  ],
  "unmapped_sub_industries": [],
- "built": "2026-12-21T02:00:07Z",
+ "built": "2026-12-21T02:20:55Z",
  "errors": [],
  "kept_previous": [],
  "metric_list": [
   {
    "key": "revenue",
    "label": "Revenue",
-   "kind": "usd"
+   "kind": "usd",
+   "core": true
+  },
+  {
+   "key": "revenue_growth",
+   "label": "Revenue growth YoY",
+   "kind": "pct"
+  },
+  {
+   "key": "revenue_cagr_3y",
+   "label": "3-year revenue CAGR",
+   "kind": "pct",
+   "ttm": true
   },
   {
    "key": "gross_margin",
    "label": "Gross margin",
-   "kind": "pct"
+   "kind": "pct",
+   "core": true
   },
   {
    "key": "operating_margin",
    "label": "Operating margin",
+   "kind": "pct",
+   "core": true
+  },
+  {
+   "key": "ebitda_margin",
+   "label": "EBITDA margin",
+   "kind": "pct",
+   "hint": "EBITDA = operating income + reported D&A (not company-adjusted)",
+   "ttm": true
+  },
+  {
+   "key": "net_margin",
+   "label": "Net margin",
    "kind": "pct"
   },
   {
    "key": "net_income",
    "label": "Net income",
-   "kind": "usd"
+   "kind": "usd",
+   "core": true
   },
   {
    "key": "eps_diluted",
    "label": "Diluted EPS",
-   "kind": "eps"
+   "kind": "eps",
+   "core": true
+  },
+  {
+   "key": "share_change",
+   "label": "Diluted share count change YoY",
+   "kind": "pct"
   },
   {
    "key": "ocf",
    "label": "Operating cash flow",
-   "kind": "usd"
+   "kind": "usd",
+   "core": true
   },
   {
    "key": "capex",
    "label": "Capital expenditures",
-   "kind": "usd"
+   "kind": "usd",
+   "core": true
+  },
+  {
+   "key": "capex_to_revenue",
+   "label": "Capex / revenue",
+   "kind": "pct"
   },
   {
    "key": "fcf",
    "label": "Free cash flow",
-   "kind": "usd"
+   "kind": "usd",
+   "core": true
+  },
+  {
+   "key": "fcf_margin",
+   "label": "FCF margin",
+   "kind": "pct"
   },
   {
    "key": "total_debt",
    "label": "Total debt",
-   "kind": "usd"
+   "kind": "usd",
+   "core": true
   },
   {
    "key": "cash",
    "label": "Cash and equivalents",
-   "kind": "usd"
+   "kind": "usd",
+   "core": true
   },
   {
    "key": "interest_expense",
    "label": "Interest expense",
-   "kind": "usd"
+   "kind": "usd",
+   "core": true
   },
   {
    "key": "roic",
    "label": "ROIC",
-   "kind": "pct"
+   "kind": "pct",
+   "ttm": true,
+   "core": true
   },
   {
    "key": "net_debt_to_ebitda",
    "label": "Net debt / EBITDA",
    "kind": "x",
-   "hint": "EBITDA = operating income + reported D&A (not company-adjusted)"
+   "hint": "EBITDA = operating income + reported D&A (not company-adjusted)",
+   "ttm": true,
+   "core": true
   },
   {
    "key": "interest_coverage",
    "label": "Interest coverage",
-   "kind": "x"
+   "kind": "x",
+   "ttm": true,
+   "core": true
   }
  ]
 }

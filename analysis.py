@@ -5,7 +5,7 @@ from pathlib import Path
 import json
 import re
 
-from facts import METRICS, METRIC_KEYS, MONTHS
+from facts import METRICS, METRIC_KEYS, CORE_KEYS, TTM_METRICS, MONTHS
 
 # EBITDA's definition inside a sentence's parentheses.
 EBITDA_DEF = "operating income + reported D&A, not company-adjusted"
@@ -321,7 +321,7 @@ def complete(company):
     rows = company.get("annual") or []
     if not rows:
         return False
-    return all(rows[-1]["metrics"][k].get("v") is not None for k in METRIC_KEYS)
+    return all(rows[-1]["metrics"][k].get("v") is not None for k in CORE_KEYS)
 
 
 NOT_STANDARD = "not standard for this industry"
@@ -408,7 +408,7 @@ def complete_for_industry(company):
     if not rows:
         return False
     m = rows[-1]["metrics"]
-    return all(m[k].get("v") is not None for k in METRIC_KEYS if applies(m[k]))
+    return all(m[k].get("v") is not None for k in CORE_KEYS if applies(m[k]))
 
 
 def coverage(companies):
@@ -461,14 +461,20 @@ def coverage(companies):
 
 def screen_row(c):
     """Latest fiscal year against the one before, for the screener (site/data/screen.json).
-    Growth and margin change need two fiscal years 330-400 days apart; otherwise they are None."""
+    Growth and margin change need two fiscal years 330-400 days apart; otherwise they are None.
+    `nm` lists the fields that are not meaningful for the company (leverage for banks)."""
     rows = c.get("annual") or []
     last = rows[-1] if rows else None
     prev = rows[-2] if len(rows) > 1 and 330 <= _days(rows[-2]["end"], rows[-1]["end"]) <= 400 else None
-    v = lambda row, k: (row or {}).get("metrics", {}).get(k, {}).get("v")
+    cell = lambda row, k: (row or {}).get("metrics", {}).get(k, {})
+    v = lambda row, k: cell(row, k).get("v")
     rev, rev0 = v(last, "revenue"), v(prev, "revenue")
     om, om0 = v(last, "operating_margin"), v(prev, "operating_margin")
-    fcf = v(last, "fcf")
+    fields = {"om": "operating_margin", "roic": "roic", "nd": "net_debt_to_ebitda", "cov": "interest_coverage",
+              "fm": "fcf_margin", "fcf": "fcf"}
+    nm = sorted(f for f, k in fields.items() if str(cell(last, k).get("why", "")).startswith("not meaningful"))
+    if "om" in nm:
+        nm.append("dm")
     return {
         "t": c["ticker"], "n": c["name"], "s": c.get("sector", ""), "i": c.get("gics_industry", ""),
         "end": last["end"] if last else None,
@@ -476,8 +482,12 @@ def screen_row(c):
         "g": (rev / rev0 - 1) if rev is not None and rev0 and rev0 > 0 else None,
         "om": om,
         "dm": (om - om0) if om is not None and om0 is not None else None,
-        "fcf": fcf,
+        "fcf": v(last, "fcf"),
+        "fm": v(last, "fcf_margin"),
+        "roic": v(last, "roic"),
         "nd": v(last, "net_debt_to_ebitda"),
+        "cov": v(last, "interest_coverage"),
+        "nm": nm,
     }
 
 
@@ -513,8 +523,9 @@ def quarter_outliers(c, key="revenue"):
 
 KINDS = {k: kind for k, _, kind in METRICS}
 LABELS = {k: label for k, label, _ in METRICS}
+LABELS["revenue_cagr_3y"] = "Three-year revenue CAGR"   # no digits in labels: notes never repeat a number
 STOCKS = {"total_debt", "cash"}          # balance-sheet values: "at the end of" a period
-TTM = {"roic", "net_debt_to_ebitda", "interest_coverage"}
+TTM = set(TTM_METRICS)
 LOWER_IS_BETTER = {"capex", "total_debt", "interest_expense", "net_debt_to_ebitda"}
 WHY_IT_MATTERS = {
     "revenue": "which shows whether it is gaining scale against its industry",
@@ -531,6 +542,13 @@ WHY_IT_MATTERS = {
     "roic": "which shows whether its investments earn more than they cost",
     "net_debt_to_ebitda": "which affects how freely it can fund buybacks, acquisitions or a downturn",
     "interest_coverage": "which shows how much operating profit could fall before interest is at risk",
+    "revenue_growth": "which shows whether it is gaining or losing share against its industry",
+    "revenue_cagr_3y": "which separates a lasting growth record from one strong year",
+    "ebitda_margin": "which compares cash earnings before investment across companies with different depreciation",
+    "net_margin": "which is how much of each dollar of sales reaches shareholders",
+    "share_change": "which shows whether buybacks are shrinking the share count or issuance is diluting holders",
+    "capex_to_revenue": "which shows how capital-intensive the business is",
+    "fcf_margin": "which is how much of each dollar of sales turns into cash it can return or reinvest",
 }
 
 
@@ -631,7 +649,7 @@ def metric_note(company, peers_rows, group, freq, key):
             changed = f"{label} {'rose' if g > 0 else 'fell'} {once(pct, abs(g))} {at} to {once(f, a)}."
     elif kind == "pct":
         d = a - b
-        word = ("widened", "narrowed") if key != "roic" else ("rose", "fell")
+        word = ("widened", "narrowed") if key.endswith("margin") else ("rose", "fell")
         if abs(d) < 0.0005:
             changed = f"{label} held at {once(pct, a)} in {period}."
         else:
@@ -727,6 +745,35 @@ def metric_note(company, peers_rows, group, freq, key):
         ig = gr("interest_expense")
         if oi_g is not None and ig is not None:
             explain.append(f"Operating income {moved(oi_g)} {once(pct, abs(oi_g))} while interest expense {moved(ig)} {once(pct, abs(ig))}.")
+    elif key == "revenue_growth":
+        rev = v(cur, "revenue")
+        if rev is not None:
+            explain.append(f"Revenue reached {once(money, rev)}"
+                           + (f", and operating margin {'widened' if om > om0 else 'narrowed' if om < om0 else 'held'}"
+                              + (f" {once(pts, om - om0)}" if om != om0 else "") if om is not None and om0 is not None else "") + ".")
+    elif key == "revenue_cagr_3y":
+        g1 = v(cur, "revenue_growth")
+        if g1 is not None:
+            explain.append(f"The latest year-on-year growth was {once(pct, g1)}, "
+                           f"{'above' if g1 > a else 'below'} the three-year pace.")
+    elif key in ("net_margin", "ebitda_margin"):
+        if om is not None and om0 is not None:
+            explain.append(f"Operating margin {'widened' if om >= om0 else 'narrowed'} {once(pts, om - om0)}"
+                           + ("; interest, tax and other items account for the rest." if key == "net_margin"
+                              else "; the rest is the change in depreciation and amortization relative to revenue."))
+    elif key == "share_change":
+        eg = gr("eps_diluted")
+        if eg is not None and ni_g is not None:
+            explain.append(f"Diluted EPS {moved(eg)} {once(pct, abs(eg))} against net income that {moved(ni_g)} {once(pct, abs(ni_g))}.")
+    elif key == "capex_to_revenue":
+        cg = gr("capex")
+        if cg is not None and rev_g is not None:
+            explain.append(f"Capital spending {moved(cg)} {once(pct, abs(cg))} while revenue {moved(rev_g)} {once(pct, abs(rev_g))}.")
+    elif key == "fcf_margin":
+        og, cg = gr("ocf"), gr("capex")
+        if og is not None and cg is not None:
+            explain.append(f"Operating cash flow {moved(og)} {once(pct, abs(og))} while capital spending {moved(cg)} {once(pct, abs(cg))}"
+                           + (f", against revenue that {moved(rev_g)} {once(pct, abs(rev_g))}" if rev_g is not None else "") + ".")
     if not explain:
         explain.append("The filings do not report the related detail needed to explain the change.")
 
@@ -777,6 +824,14 @@ def metric_note(company, peers_rows, group, freq, key):
         "net_debt_to_ebitda": (f"How will the company refinance the debt{refi}, and at what interest rate?" if nd_v is not None and nd_v > 3
                                else "What leverage does management target, and what would it use the borrowing room for?"),
         "interest_coverage": "How would coverage hold up if debt is refinanced at today's interest rates?",
+        "revenue_growth": ("What is driving the faster growth, and how much of it comes from acquisitions?" if up
+                           else "What slowed growth, and does management expect it to recover?"),
+        "revenue_cagr_3y": "Which businesses have driven three years of growth, and can they keep that pace?",
+        "ebitda_margin": "How much of the EBITDA margin change came from pricing rather than costs?",
+        "net_margin": "How much of the net margin change came from operations rather than interest, tax or one-time items?",
+        "share_change": "How much is the company spending on buybacks, and how much stock-based pay offsets them?",
+        "capex_to_revenue": "Is the capital spending for growth or upkeep, and when should it return to its usual share of revenue?",
+        "fcf_margin": "How much of the free cash flow margin is likely to last once working capital normalizes?",
     }
     return {"changed": changed, "explains": " ".join(explain), "matters": " ".join(matters), "question": questions[key]}
 
@@ -792,4 +847,81 @@ def all_notes(company, peers_rows, group):
                  else metric_note(company, peers_rows, group, freq, key))
             if n:
                 out[freq][key] = n
+    return out
+
+
+# --- financial flags ----------------------------------------------------------------------------
+
+FLAG_RULES = [
+    ("margin_squeeze", "Revenue up while operating margin fell"),
+    ("earnings_vs_cash", "Net income up while free cash flow fell"),
+    ("debt_outpacing_ebitda", "Debt growing faster than EBITDA"),
+    ("eps_vs_net_income", "EPS growing much faster than net income"),
+    ("coverage_falling", "Interest coverage down two periods in a row"),
+]
+MARGIN_DROP = 0.005      # operating margin down at least 0.5 points
+FCF_DROP = 0.05          # free cash flow down at least 5%
+GROWTH_GAP = 0.05        # 5 percentage points between two growth rates
+
+
+def short_period(end, freq):
+    return ("FY " if freq == "annual" else "Q ") + f"{MONTHS[int(end[5:7]) - 1]} {end[:4]}"
+
+
+def financial_flags(company):
+    """Rule-based flags for each view: the latest period against the same period a year
+    earlier (coverage: the last three periods). Each flag carries the numbers behind it."""
+    out = {}
+    for freq in ("annual", "quarterly"):
+        rows = company.get(freq) or []
+        flags = []
+        j = year_ago(rows) if freq == "quarterly" else (
+            len(rows) - 2 if len(rows) >= 2 and 330 <= (date.fromisoformat(rows[-1]["end"]) - date.fromisoformat(rows[-2]["end"])).days <= 400 else None)
+        if rows and j is not None:
+            cur, prev = rows[-1]["metrics"], rows[j]["metrics"]
+            now, then = short_period(rows[-1]["end"], freq), short_period(rows[j]["end"], freq)
+            v = lambda m, k: m.get(k, {}).get("v")
+            g = lambda k: growth(v(cur, k), v(prev, k))
+            ttm = " (trailing four quarters)" if freq == "quarterly" else ""
+
+            def add(rule, numbers, detail):
+                flags.append({"rule": rule, "title": dict(FLAG_RULES)[rule], "detail": detail,
+                              "numbers": numbers, "periods": [then, now]})
+
+            def pair(label, k, fmt, suffix=""):
+                return {"label": label + suffix, "before": fmt(v(prev, k)), "after": fmt(v(cur, k))}
+
+            rg, om, om0 = g("revenue"), v(cur, "operating_margin"), v(prev, "operating_margin")
+            if rg is not None and rg > 0 and om is not None and om0 is not None and om0 - om >= MARGIN_DROP \
+                    and (cur["operating_margin"].get("label") == prev["operating_margin"].get("label")):
+                add("margin_squeeze", [pair("Revenue", "revenue", money), pair("Operating margin", "operating_margin", pct)],
+                    f"Revenue rose {pct(rg)} but operating margin fell {pts(om0 - om)}, so costs grew faster than sales.")
+            ng, f1, f0 = g("net_income"), v(cur, "fcf"), v(prev, "fcf")
+            if ng is not None and ng > 0 and f1 is not None and f0 is not None and f0 - f1 > FCF_DROP * abs(f0):
+                add("earnings_vs_cash", [pair("Net income", "net_income", money), pair("Free cash flow", "fcf", money)],
+                    f"Net income rose {pct(ng)} while free cash flow fell {money(f0 - f1)}: check working capital and capital spending.")
+            dg, e1, e0 = g("total_debt"), v(cur, "ebitda"), v(prev, "ebitda")
+            eg = growth(e1, e0) if e1 and e0 and e1 > 0 and e0 > 0 else None
+            if dg is not None and dg > GROWTH_GAP and eg is not None and dg - eg > GROWTH_GAP:
+                add("debt_outpacing_ebitda", [pair("Total debt", "total_debt", money), pair("EBITDA", "ebitda", money, ttm)],
+                    f"Total debt rose {pct(dg)} while EBITDA {'rose' if eg >= 0 else 'fell'} {pct(abs(eg))}, so leverage is rising.")
+            pg = g("eps_diluted")
+            if pg is not None and ng is not None and v(prev, "eps_diluted") > 0 and v(prev, "net_income") > 0 \
+                    and pg > 0 and pg - ng > GROWTH_GAP:
+                nums = [pair("Diluted EPS", "eps_diluted", eps_fmt), pair("Net income", "net_income", money)]
+                if v(cur, "share_change") is not None:
+                    nums.append({"label": "Diluted share count change", "before": "", "after": pct(v(cur, "share_change"))})
+                add("eps_vs_net_income", nums,
+                    f"Diluted EPS rose {pct(pg)} against net income growth of {pct(ng)}; a shrinking share count (buybacks) explains the gap.")
+        # Coverage: three consecutive periods, each lower than the one before.
+        cov = [(r["end"], r["metrics"].get("interest_coverage", {}).get("v")) for r in rows[-3:]]
+        step = (330, 400) if freq == "annual" else (75, 105)
+        if len(cov) == 3 and all(x is not None for _, x in cov) and cov[0][1] > cov[1][1] > cov[2][1] and all(
+                step[0] <= (date.fromisoformat(b[0]) - date.fromisoformat(a[0])).days <= step[1] for a, b in zip(cov, cov[1:])):
+            flags.append({"rule": "coverage_falling", "title": dict(FLAG_RULES)["coverage_falling"],
+                          "detail": "Operating income covers interest expense fewer times each period.",
+                          "numbers": [{"label": "Interest coverage" + (" (trailing four quarters)" if freq == "quarterly" else ""),
+                                       "series": [[short_period(e, freq), times(x)] for e, x in cov]}],
+                          "periods": [short_period(cov[0][0], freq), short_period(cov[2][0], freq)]})
+        out[freq] = flags
     return out

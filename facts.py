@@ -35,6 +35,7 @@ TAGS = {
     "gross_profit": ["GrossProfit"],
     "operating_income": ["OperatingIncomeLoss"],
     "net_income": ["NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic", "ProfitLoss"],
+    "diluted_shares": ["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfShareOutstandingBasicAndDiluted"],
     "eps_diluted": ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted",
                     "IncomeLossFromContinuingOperationsPerDilutedShare"],
     "ocf": [
@@ -97,13 +98,20 @@ MATURITY_TAGS = [
 # Metrics shown on the page, in order. `kind` sets the format.
 METRICS = [
     ("revenue", "Revenue", "usd"),
+    ("revenue_growth", "Revenue growth YoY", "pct"),
+    ("revenue_cagr_3y", "3-year revenue CAGR", "pct"),
     ("gross_margin", "Gross margin", "pct"),
     ("operating_margin", "Operating margin", "pct"),
+    ("ebitda_margin", "EBITDA margin", "pct"),
+    ("net_margin", "Net margin", "pct"),
     ("net_income", "Net income", "usd"),
     ("eps_diluted", "Diluted EPS", "eps"),
+    ("share_change", "Diluted share count change YoY", "pct"),
     ("ocf", "Operating cash flow", "usd"),
     ("capex", "Capital expenditures", "usd"),
+    ("capex_to_revenue", "Capex / revenue", "pct"),
     ("fcf", "Free cash flow", "usd"),
+    ("fcf_margin", "FCF margin", "pct"),
     ("total_debt", "Total debt", "usd"),
     ("cash", "Cash and equivalents", "usd"),
     ("interest_expense", "Interest expense", "usd"),
@@ -112,9 +120,16 @@ METRICS = [
     ("interest_coverage", "Interest coverage", "x"),
 ]
 METRIC_KEYS = [m[0] for m in METRICS]
+# Metrics added in batch 2, derived from the others; "complete for its industry" still counts
+# only the original fourteen (CORE_KEYS), so the coverage measure stays comparable.
+DERIVED_KEYS = ["revenue_growth", "revenue_cagr_3y", "ebitda_margin", "net_margin", "share_change",
+                "capex_to_revenue", "fcf_margin"]
+CORE_KEYS = [k for k in METRIC_KEYS if k not in DERIVED_KEYS]
+# Quarterly values of these use the trailing four quarters.
+TTM_METRICS = ["revenue_cagr_3y", "ebitda_margin", "roic", "net_debt_to_ebitda", "interest_coverage"]
 EBITDA_DEF = "operating income + reported D&A (not company-adjusted)"
 # Definitions shown with a metric wherever it appears.
-METRIC_HINTS = {"net_debt_to_ebitda": "EBITDA = " + EBITDA_DEF}
+METRIC_HINTS = {"net_debt_to_ebitda": "EBITDA = " + EBITDA_DEF, "ebitda_margin": "EBITDA = " + EBITDA_DEF}
 EXTRA_KEYS = ["gross_profit", "operating_income", "ebitda", "net_debt", "d_and_a"]
 
 NOT_REPORTED = "not reported"
@@ -160,8 +175,8 @@ class Facts:
         if tag in self.durations:
             return
         units = self.raw.get(tag, {}).get("units", {})
-        unit = "USD" if "USD" in units else ("USD/shares" if "USD/shares" in units else None)
-        dur, inst, filed, annual_keys, history = {}, {}, {}, set(), {}
+        unit = next((u for u in ("USD", "USD/shares", "shares") if u in units), None)
+        dur, inst, filed, annual_keys, history, rank_of_key = {}, {}, {}, set(), {}, {}
         for e in units.get(unit, []) if unit else []:
             if e.get("form") not in FORMS or not finite(e.get("val")) or not e.get("end"):
                 continue
@@ -170,8 +185,13 @@ class Facts:
                 history.setdefault(key, []).append((e.get("filed", ""), e["val"]))
             if e["form"] in ANNUAL_FORMS:
                 annual_keys.add(key)
-            if key in filed and filed[key] > e.get("filed", ""):
+            # Latest filing wins, except that a 10-Q never replaces a 10-K's value for a full
+            # year (Comfort Systems' Q1 2026 10-Q tags its Q1 2025 revenue with a full-year 2025 context).
+            rank = (bool(e.get("start")) and e["form"] in ANNUAL_FORMS and days(e["start"], e["end"]) >= ANNUAL_DAYS[0],
+                    e.get("filed", ""))
+            if key in filed and rank_of_key[key] > rank:
                 continue
+            rank_of_key[key] = rank
             filed[key] = e.get("filed", "")
             if e.get("start"):
                 dur[key] = e["val"]
@@ -901,6 +921,12 @@ CHECKS = {
 # Possible but not meaningful: a tiny denominator makes the ratio uninformative.
 LIMITS = {
     "roic": (-3, 3),
+    "net_margin": (-5, 5),
+    "fcf_margin": (-5, 5),
+    "ebitda_margin": (-5, 5),
+    "revenue_growth": (-1, 10),
+    "revenue_cagr_3y": (-1, 10),
+    "share_change": (-0.9, 10),
     "net_debt_to_ebitda": (-50, 50),
 }
 
@@ -923,6 +949,72 @@ def validate(m):
     return m
 
 
+def back(rows, i, years):
+    """Index of the row `years` years before row i (within 40 days), or None."""
+    target = 365.25 * years
+    for j in range(i - 1, -1, -1):
+        gap = days(rows[j]["end"], rows[i]["end"]) - 1
+        if abs(gap - target) <= 40:
+            return j
+        if gap > target + 40:
+            return None
+    return None
+
+
+def share_of(num, den, src, den_name="revenue"):
+    """A cell for num / den, carrying the reason when either side is missing."""
+    for cell in (num, den):
+        if cell.get("v") is None:
+            return missing(cell.get("why") if str(cell.get("why", "")).startswith(("not meaningful", "failed")) else NOT_REPORTED)
+    if den["v"] <= 0:
+        return missing(f"not meaningful ({den_name} is zero or negative)")
+    return ok(num["v"] / den["v"], src)
+
+
+def change(now, before, src, what):
+    if now is None or before is None:
+        return missing(f"not reported (needs {what} for both periods)")
+    if before <= 0 or now < 0:
+        return missing(f"not meaningful ({what} is zero or negative in one of the periods)")
+    return ok(now / before - 1, src)
+
+
+def add_derived(rows, freq):
+    """Revenue growth, 3-year revenue CAGR, margins on net income, FCF and EBITDA, capex /
+    revenue and the diluted share count change, from each row and the rows before it.
+    Quarterly growth compares a quarter with the same quarter a year earlier; quarterly
+    3-year CAGR and EBITDA margin use trailing-four-quarter revenue."""
+    period = "fiscal year" if freq == "annual" else "quarter"
+    for i, row in enumerate(rows):
+        m = row["metrics"]
+        rev = m["revenue"]
+        j1, j3 = back(rows, i, 1), back(rows, i, 3)
+        prev = rows[j1] if j1 is not None else None
+        m["revenue_growth"] = change(rev["v"], prev["metrics"]["revenue"]["v"] if prev else None,
+                                     f"revenue / revenue of the same {period} a year earlier - 1", "revenue")
+        if prev and prev["metrics"]["revenue"].get("label") != rev.get("label"):
+            m["revenue_growth"] = missing("not comparable (revenue measured on a different basis a year earlier)")
+        ttm_note = "" if freq == "annual" else " (trailing four quarters)"
+        r3 = rows[j3]["_rev_ttm"] if j3 is not None else None
+        c3 = change(row["_rev_ttm"], r3, "", "revenue")
+        m["revenue_cagr_3y"] = (ok((1 + c3["v"]) ** (1 / 3) - 1, f"(revenue{ttm_note} / revenue three years earlier)^(1/3) - 1")
+                                if c3["v"] is not None else missing(c3["why"].replace("both periods", "the period three years earlier")))
+        m["net_margin"] = share_of(m["net_income"], rev, "net income / revenue")
+        m["fcf_margin"] = share_of(m["fcf"], rev, "free cash flow / revenue")
+        m["capex_to_revenue"] = share_of(m["capex"], rev, "capital expenditures / revenue")
+        if freq == "annual":
+            m["ebitda_margin"] = share_of(m["ebitda"], rev, f"{m['ebitda'].get('src', 'EBITDA')} / revenue")
+        else:
+            m["ebitda_margin"] = share_of(m["ebitda"], {"v": row["_rev_ttm"]}, f"{m['ebitda'].get('src', 'EBITDA')} / revenue (trailing four quarters)")
+        sh, sh_src = row["_shares"]
+        sh0 = rows[j1]["_shares"][0] if j1 is not None else None
+        m["share_change"] = change(sh, sh0, f"{sh_src} / the same {period} a year earlier - 1" if sh_src else "", "the diluted share count")
+        if m["share_change"]["v"] is None and (row.get("_q4") or (j1 is not None and rows[j1].get("_q4"))) and (sh is None or sh0 is None):
+            m["share_change"] = missing("not reported (10-Ks tag the full-year average share count, not the fourth quarter's)")
+        for k in DERIVED_KEYS:
+            m[k] = validate({k: m[k]})[k]
+
+
 def sum4(values):
     if len(values) < 4 or any(v is None for v in values):
         return None
@@ -932,7 +1024,8 @@ def sum4(values):
 # Measures that do not describe banks, lenders and brokers (SIC 60-62), whose debt funds
 # lending, or insurers (SIC 63-64), whose costs are claims rather than cost of goods.
 LENDER_SKIP = ("gross_margin", "gross_profit", "operating_margin", "operating_income", "roic",
-               "net_debt_to_ebitda", "interest_coverage", "ebitda", "net_debt")
+               "net_debt_to_ebitda", "interest_coverage", "ebitda", "net_debt", "ebitda_margin",
+               "capex_to_revenue", "fcf_margin")
 INSURER_SKIP = ("gross_margin", "gross_profit")
 
 
@@ -996,8 +1089,11 @@ def extract(companyfacts, sic="", debt_override=None):
         ttm = {k: fl[k][0] for k in TTM_KEYS}
         if i and days(annual_ends[i - 1], end) > 400:
             prev_bal = None
-        annual.append({"end": end, "metrics": build_period(facts, end, fl, ep, bal, prev_bal, ttm)})
+        annual.append({"end": end, "metrics": build_period(facts, end, fl, ep, bal, prev_bal, ttm),
+                       "_shares": pick(facts, ["diluted_shares"], lambda tag, end=end: (facts.annual(tag, end), None)),
+                       "_rev_ttm": fl["revenue"][0]})
         prev_bal = bal
+    add_derived(annual, "annual")
     annual = annual[-YEARS:]
 
     q_ends = facts.quarter_ends(SPINE_TAGS)
@@ -1017,10 +1113,15 @@ def extract(companyfacts, sic="", debt_override=None):
         prev = q_bal[-5] if n >= 5 and 330 <= days(q_ends[n - 5], end) <= 400 else None
         m = build_period(facts, end, fl, ep, bal, prev, ttm)
         flag_repeats(facts, end, m)
-        quarterly.append({"end": end, "metrics": m})
+        quarterly.append({"end": end, "metrics": m,
+                          "_shares": pick(facts, ["diluted_shares"], lambda tag, end=end: facts.quarter(tag, end, allow_derived=False)),
+                          "_rev_ttm": sum4([f["revenue"][0] for f in q_flows[-4:]]) if consecutive else None,
+                          "_q4": end in facts.year_ends})
+    add_derived(quarterly, "quarterly")
     quarterly = quarterly[-QUARTERS:]
     skip, why = not_meaningful(str(sic or ""))
     for row in annual + quarterly:
+        row.pop("_shares", None), row.pop("_rev_ttm", None), row.pop("_q4", None)
         row["metrics"] = {k: row["metrics"][k] for k in METRIC_KEYS + EXTRA_KEYS}
         for k in skip:
             row["metrics"][k] = missing(why)

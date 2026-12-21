@@ -195,8 +195,9 @@ class Validation(unittest.TestCase):
         b.annual("Revenues", [1e9] * 5)
         m = latest_metrics(b.json())
         for key in F.METRIC_KEYS:
-            if key != "revenue":
+            if key not in ("revenue", "revenue_growth", "revenue_cagr_3y"):   # revenue alone gives growth
                 self.assertIsNone(m[key]["v"], key)
+        self.assertEqual(m["revenue_growth"]["v"], 0)
 
     def test_ebit_fallback_is_labelled(self):
         b = standard()
@@ -764,6 +765,64 @@ class AccuracyPass(unittest.TestCase):
         self.assertTrue(notes["annual"]["fcf"]["changed"].startswith("Free cash flow"))
         self.assertTrue(notes["annual"]["gross_margin"]["changed"].startswith("Gross margin"))
         self.assertIn("not company-adjusted", notes["annual"]["net_debt_to_ebitda"]["changed"])
+
+
+class Batch2(unittest.TestCase):
+    """Derived metrics, financial flags, screener rows, 10-K values over mis-tagged 10-Q years."""
+
+    def test_derived_metrics(self):
+        b = standard()
+        b.annual("WeightedAverageNumberOfDilutedSharesOutstanding", [100, 99, 98, 97, 95], unit="shares")
+        m = latest_metrics(b.json())
+        self.assertAlmostEqual(m["revenue_growth"]["v"], 150 / 130 - 1)
+        self.assertAlmostEqual(m["revenue_cagr_3y"]["v"], (150 / 110) ** (1 / 3) - 1)
+        self.assertAlmostEqual(m["net_margin"]["v"], 33 * 0.75 / 150)
+        self.assertAlmostEqual(m["fcf_margin"]["v"], (33 * 1.2 - 12) / 150)
+        self.assertAlmostEqual(m["capex_to_revenue"]["v"], 12 / 150)
+        self.assertAlmostEqual(m["ebitda_margin"]["v"], (33 + 4) / 150)
+        self.assertAlmostEqual(m["share_change"]["v"], 95 / 97 - 1)
+        self.assertIn("not company-adjusted", m["ebitda_margin"]["src"])
+        # banks: EBITDA, capex and FCF margins are not meaningful; net margin and growth apply
+        bank = latest_metrics(b.json(), "6021")
+        self.assertIn("not meaningful", bank["ebitda_margin"]["why"])
+        self.assertIsNotNone(bank["net_margin"]["v"])
+        # a loss-making base year makes growth not meaningful
+        b2 = standard(rev=(100, 110, 120, 0, 150))
+        self.assertIn("not meaningful", latest_metrics(b2.json())["revenue_growth"]["why"])
+
+    def test_ten_q_never_replaces_a_ten_k_full_year(self):
+        b = Builder()
+        b.add("Revenues", [fact(9.1e9, "2025-12-31", "2025-01-01", "10-K", "2026-02-19"),
+                           fact(1.8e9, "2025-12-31", "2025-01-01", "10-Q", "2026-04-23"),
+                           fact(7.0e9, "2024-12-31", "2024-01-01", "10-K")])
+        self.assertEqual(latest_metrics(b.json())["revenue"]["v"], 9.1e9)
+
+    def test_financial_flags(self):
+        c = F.extract(standard(rev=(100, 110, 120, 130, 150), oi=(20, 22, 25, 30, 30)).json())
+        flags = analysis.financial_flags(c)["annual"]
+        squeeze = next(f for f in flags if f["rule"] == "margin_squeeze")
+        self.assertEqual(squeeze["periods"], ["FY Dec 2024", "FY Dec 2025"])
+        self.assertEqual([n["label"] for n in squeeze["numbers"]], ["Revenue", "Operating margin"])
+        self.assertEqual(squeeze["numbers"][1]["before"], pct_text(30 / 130))
+        # steady margins trigger nothing
+        self.assertEqual(analysis.financial_flags(F.extract(standard(rev=(100,) * 5, oi=(20,) * 5).json()))["annual"], [])
+
+    def test_coverage_falling_two_periods(self):
+        b = standard()
+        b.tags["InterestExpense"]["units"]["USD"] = [fact(v * 1e9, f"{y}-12-31", f"{y}-01-01") for y, v in zip(YEARS, (1, 1, 2, 3, 5))]
+        rules = [f["rule"] for f in analysis.financial_flags(F.extract(b.json()))["annual"]]
+        self.assertIn("coverage_falling", rules)
+
+    def test_screen_row_marks_not_meaningful(self):
+        c = {"ticker": "B", "name": "Bank", "sector": "Financials", **F.extract(standard().json(), "6021")}
+        r = analysis.screen_row(c)
+        self.assertIn("nd", r["nm"])
+        self.assertIsNone(r["nd"])
+        self.assertIsNotNone(r["g"])
+
+
+def pct_text(v):
+    return analysis.pct(v)
 
 
 if __name__ == "__main__":

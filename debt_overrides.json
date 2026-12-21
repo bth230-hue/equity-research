@@ -10,9 +10,10 @@
     ]
   },
   "DE": {
-    "note": "Deere tags long-term borrowings only under its own tag, so SEC companyfacts has just short-term borrowings (DebtCurrent, which includes current maturities of long-term debt). The filing does not split debt between equipment operations and John Deere Financial, so none of it is marked as finance-arm debt.",
+    "note": "Deere tags long-term borrowings only under its own tag, so SEC companyfacts has just short-term borrowings (DebtCurrent, which includes current maturities of long-term debt). Short-term securitization borrowings are a separate balance-sheet line (us-gaap:SecuredDebt). The filing does not split debt between equipment operations and John Deere Financial, so none of it is marked as finance-arm debt.",
     "components": [
       {"label": "Short-term borrowings (incl. current maturities of long-term debt)", "tag": "us-gaap:DebtCurrent"},
+      {"label": "Short-term securitization borrowings", "tag": "us-gaap:SecuredDebt"},
       {"label": "Long-term borrowings (incl. finance leases)", "tag": "de:LongTermDebtAndFinanceLeasesNoncurrent", "alternatives": [{"tag": "us-gaap:LongTermDebtNoncurrent"}]}
     ]
   },
