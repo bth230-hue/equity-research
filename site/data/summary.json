@@ -597,17 +597,17 @@
  },
  "class_eps": [
   "BKR (Class A)",
-  "STZ (Class A)",
   "ERIE (Class A)",
   "HSY (Common Stock)",
   "KKR (Common Stock)",
+  "STZ (Class A)",
   "V (Class A)"
  ],
  "unmapped_sub_industries": [],
- "built": "2026-12-21T17:45:56Z",
+ "built": "2026-12-21T23:15:55Z",
  "errors": [],
  "kept_previous": [],
- "refresh": "full",
+ "refresh": "light",
  "from_filings": {
   "LNT": [
    "2026-06-30",
@@ -796,6 +796,10 @@
    ]
   }
  },
+ "rebuilt": [
+  "A",
+  "XOM"
+ ],
  "metric_list": [
   {
    "key": "revenue",
