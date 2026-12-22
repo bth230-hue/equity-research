@@ -513,6 +513,18 @@
  ],
  "recent_releases": [
   {
+   "t": "PAYX",
+   "n": "Paychex",
+   "filed": "2026-12-22",
+   "url": "https://www.sec.gov/Archives/edgar/data/723531/000072353126000011/payx-20261222.htm"
+  },
+  {
+   "t": "AFL",
+   "n": "Aflac",
+   "filed": "2026-12-22",
+   "url": "https://www.sec.gov/Archives/edgar/data/4977/000162828026080871/afl-20261222.htm"
+  },
+  {
    "t": "DRI",
    "n": "Darden Restaurants",
    "filed": "2026-12-18",
@@ -571,18 +583,6 @@
    "n": "Jabil",
    "filed": "2026-12-16",
    "url": "https://www.sec.gov/Archives/edgar/data/898293/000162828026079456/jbl-20261216.htm"
-  },
-  {
-   "t": "NDSN",
-   "n": "Nordson Corporation",
-   "filed": "2026-12-15",
-   "url": "https://www.sec.gov/Archives/edgar/data/72331/000007233126000085/ndsn-20261215.htm"
-  },
-  {
-   "t": "ORCL",
-   "n": "Oracle Corporation",
-   "filed": "2026-12-14",
-   "url": "https://www.sec.gov/Archives/edgar/data/1341439/000119312526495937/orcl-20261214.htm"
   }
  ],
  "gross_margin_not_standard": {
@@ -604,7 +604,7 @@
   "V (Class A)"
  ],
  "unmapped_sub_industries": [],
- "built": "2026-12-21T23:15:55Z",
+ "built": "2026-12-22T23:14:08Z",
  "errors": [],
  "kept_previous": [],
  "refresh": "light",
@@ -797,8 +797,9 @@
   }
  },
  "rebuilt": [
-  "A",
-  "XOM"
+  "AFL",
+  "XOM",
+  "PAYX"
  ],
  "metric_list": [
   {
