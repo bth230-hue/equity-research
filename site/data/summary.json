@@ -27,9 +27,9 @@
    "share": 0.9090909090909091
   },
   "Energy": {
-   "companies": 21,
-   "complete": 14,
-   "share": 0.6666666666666666
+   "companies": 22,
+   "complete": 15,
+   "share": 0.6818181818181818
   },
   "Financials": {
    "companies": 77,
@@ -37,9 +37,9 @@
    "share": 0.5454545454545454
   },
   "Health Care": {
-   "companies": 59,
+   "companies": 60,
    "complete": 45,
-   "share": 0.7627118644067796
+   "share": 0.75
   },
   "Industrials": {
    "companies": 83,
@@ -52,14 +52,14 @@
    "share": 0.8289473684210527
   },
   "Materials": {
-   "companies": 24,
-   "complete": 24,
+   "companies": 23,
+   "complete": 23,
    "share": 1.0
   },
   "Real Estate": {
-   "companies": 30,
+   "companies": 29,
    "complete": 21,
-   "share": 0.7
+   "share": 0.7241379310344828
   },
   "Utilities": {
    "companies": 30,
@@ -69,11 +69,11 @@
  },
  "complete": 247,
  "complete_share": 0.49105367793240556,
- "non_financial": 406,
+ "non_financial": 407,
  "non_financial_complete": 247,
- "non_financial_complete_share": 0.6083743842364532,
+ "non_financial_complete_share": 0.6068796068796068,
  "with_annual_data": 501,
- "failed_checks": 37,
+ "failed_checks": 52,
  "metrics": {
   "revenue": {
    "label": "Revenue",
@@ -100,8 +100,8 @@
    "label": "Gross margin",
    "count": 289,
    "share": 0.5745526838966203,
-   "applies": 343,
-   "share_where_applies": 0.8425655976676385
+   "applies": 344,
+   "share_where_applies": 0.8401162790697675
   },
   "operating_margin": {
    "label": "Operating margin",
@@ -114,15 +114,15 @@
    "label": "EBITDA margin",
    "count": 437,
    "share": 0.8687872763419483,
-   "applies": 461,
-   "share_where_applies": 0.9479392624728851
+   "applies": 460,
+   "share_where_applies": 0.95
   },
   "net_margin": {
    "label": "Net margin",
-   "count": 499,
-   "share": 0.9920477137176938,
-   "applies": 501,
-   "share_where_applies": 0.9960079840319361
+   "count": 498,
+   "share": 0.9900596421471173,
+   "applies": 500,
+   "share_where_applies": 0.996
   },
   "net_income": {
    "label": "Net income",
@@ -175,17 +175,17 @@
   },
   "fcf_margin": {
    "label": "FCF margin",
-   "count": 432,
-   "share": 0.8588469184890656,
-   "applies": 461,
-   "share_where_applies": 0.9370932754880694
+   "count": 431,
+   "share": 0.856858846918489,
+   "applies": 460,
+   "share_where_applies": 0.9369565217391305
   },
   "total_debt": {
    "label": "Total debt",
-   "count": 478,
-   "share": 0.9502982107355865,
+   "count": 477,
+   "share": 0.94831013916501,
    "applies": 501,
-   "share_where_applies": 0.9540918163672655
+   "share_where_applies": 0.9520958083832335
   },
   "cash": {
    "label": "Cash and equivalents",
@@ -196,10 +196,10 @@
   },
   "interest_expense": {
    "label": "Interest expense",
-   "count": 457,
-   "share": 0.9085487077534792,
+   "count": 456,
+   "share": 0.9065606361829026,
    "applies": 501,
-   "share_where_applies": 0.9121756487025948
+   "share_where_applies": 0.9101796407185628
   },
   "roic": {
    "label": "ROIC",
@@ -219,8 +219,8 @@
    "label": "Interest coverage",
    "count": 431,
    "share": 0.856858846918489,
-   "applies": 460,
-   "share_where_applies": 0.9369565217391305
+   "applies": 459,
+   "share_where_applies": 0.9389978213507625
   }
  },
  "quarter_outliers": [
@@ -445,6 +445,39 @@
    "src": "us-gaap:Revenues"
   },
   {
+   "ticker": "ROIV",
+   "metric": "revenue",
+   "end": "2024-12-31",
+   "v": 9018000,
+   "median": 2345000.0,
+   "ratio": 3.85,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+  },
+  {
+   "ticker": "ROIV",
+   "metric": "revenue",
+   "end": "2025-03-31",
+   "v": 7570000,
+   "median": 2345000.0,
+   "ratio": 3.23,
+   "derived": true,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax (annual value less year-to-date value one quarter earlier)"
+  },
+  {
+   "ticker": "ROIV",
+   "metric": "revenue",
+   "end": "2026-09-30",
+   "v": 35121000,
+   "median": 2345000.0,
+   "ratio": 14.98,
+   "derived": false,
+   "label": null,
+   "src": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+  },
+  {
    "ticker": "SNDK",
    "metric": "revenue",
    "end": "2026-04-03",
@@ -591,23 +624,23 @@
   "Energy equipment and services (listed)": 0.0,
   "Ground transportation (listed)": 0.143,
   "Oil and gas producers (listed)": 0.273,
-  "REITs (listed)": 0.393,
+  "REITs (listed)": 0.407,
   "Telecom services (listed)": 0.25,
   "Utilities (listed)": 0.241
  },
  "class_eps": [
   "BKR (Class A)",
+  "STZ (Class A)",
   "ERIE (Class A)",
   "HSY (Common Stock)",
   "KKR (Common Stock)",
-  "STZ (Class A)",
   "V (Class A)"
  ],
  "unmapped_sub_industries": [],
- "built": "2026-12-22T23:14:08Z",
+ "built": "2026-12-28T12:07:01Z",
  "errors": [],
  "kept_previous": [],
- "refresh": "light",
+ "refresh": "full",
  "from_filings": {
   "LNT": [
    "2026-06-30",
@@ -796,11 +829,6 @@
    ]
   }
  },
- "rebuilt": [
-  "AFL",
-  "XOM",
-  "PAYX"
- ],
  "metric_list": [
   {
    "key": "revenue",
