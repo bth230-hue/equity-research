@@ -100,7 +100,7 @@ python -m http.server -d site 8000                                     # then op
 
 One-time setup:
 
-1. **Settings → Secrets and variables → Actions → Variables**: add `SEC_USER_AGENT` with a name and contact email, as the [SEC requires](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data).
+1. **Settings → Secrets and variables → Actions → Secrets**: add a repository secret named `SEC_USER_AGENT` with a name and contact email, as the [SEC requires](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data).
 2. **Settings → Pages → Source**: GitHub Actions.
 
 Data: SEC EDGAR. Not investment advice.

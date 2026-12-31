@@ -1,8 +1,8 @@
 # Weekly refresh. Every Monday this downloads each S&P 500 company's SEC companyfacts and
 # filing list, runs the checks, saves the rebuilt data to the repository and publishes the
 # site to GitHub Pages. A push that changes the page or the code republishes without a refresh.
-# One-time setup: add a repository variable SEC_USER_AGENT (Settings > Secrets and variables >
-# Actions > Variables) with a name and contact email, as the SEC requires, and set Pages to
+# One-time setup: add a repository secret SEC_USER_AGENT (Settings > Secrets and variables >
+# Actions > Secrets) with a name and contact email, as the SEC requires, and set Pages to
 # deploy from GitHub Actions.
 name: Weekly SEC refresh
 on:
@@ -48,7 +48,7 @@ jobs:
       - name: Download SEC data and rebuild
         if: github.event_name != 'push'
         env:
-          SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
         run: python build.py --refresh-universe
       - name: Save the rebuilt data
         if: github.event_name != 'push'
